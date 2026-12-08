@@ -545,7 +545,8 @@ function overlayDbSignals(
     const mergeStage = (
       rows: Array<{ key: string; credits?: number; model?: string }>,
       stageKey: StageCreditKey,
-      prefix: string
+      prefix: string,
+      hasDbRows = false
     ) => {
       const byKey = new Map<string, Array<{ credits: number; model?: string }>>();
       for (const r of rows) {
@@ -554,7 +555,15 @@ function overlayDbSignals(
         arr.push({ credits: r.credits || 0, model: r.model });
         byKey.set(r.key, arr);
       }
-      if (byKey.size === 0) return;
+      if (byKey.size === 0 && !hasDbRows) return;
+      if (hasDbRows) {
+        for (const k of Object.keys(credits.generations)) {
+          if (k.startsWith(prefix)) {
+            delete credits.generations[k];
+            if (credits.details) delete credits.details[k];
+          }
+        }
+      }
       for (const [k, takes] of byKey.entries()) {
         const last = takes[takes.length - 1];
         const totalForKey = takes.reduce((s, t) => s + t.credits, 0);
@@ -585,17 +594,106 @@ function overlayDbSignals(
         model: v.model,
       })),
       'stage4Video',
-      'video:'
+      'video:',
+      (res.video_shots || []).length > 0
     );
     mergeStage(
-      (res.audio_shots || []).map((au) => ({
-        key: `audio:${au.shot_id}`,
-        credits: au.credits,
-        model: au.model,
-      })),
+      (res.audio_shots || [])
+        .filter((au) => (au as { provider?: string }).provider === 'google_flow')
+        .map((au) => ({
+          key: `audio:${au.shot_id}`,
+          credits: au.credits,
+          model: au.model,
+        })),
       'stage5Audio',
-      'audio:'
+      'audio:',
+      (res.audio_shots || []).length > 0
     );
+
+    const normalizeProvider = (rawProvider?: string, model?: string): string => {
+      const p = String(rawProvider || '').trim().toLowerCase();
+      if (p) return p;
+      if (model && /^(omni|veo|nano[\s-]*banana|imagen)/i.test(model.trim())) {
+        return 'google_flow';
+      }
+      return 'google_flow';
+    };
+
+    const providerMeta = (provider: string): { label: string; unit: string } => {
+      switch (provider) {
+        case 'google_flow':
+          return { label: 'Google Flow', unit: 'cr' };
+        case 'elevenlabs':
+          return { label: 'ElevenLabs', unit: 'chars' };
+        case 'fish_audio':
+          return { label: 'Fish Audio', unit: 'cr' };
+        case 'human_mic':
+          return { label: 'Human Mic', unit: 'takes' };
+        default:
+          return { label: provider.replace(/_/g, ' '), unit: 'cr' };
+      }
+    };
+
+    type ProviderAcc = {
+      provider: string;
+      label: string;
+      unit: string;
+      total: number;
+      count: number;
+      modelsMap: Map<string, { model: string; mediaType: 'Image' | 'Video' | 'Audio'; count: number; total: number }>;
+    };
+    const providerMap = new Map<string, ProviderAcc>();
+    const addProviderRow = (
+      mediaType: 'Image' | 'Video' | 'Audio',
+      rawProvider?: string,
+      rawModel?: string,
+      rawCredits?: number
+    ) => {
+      const provider = normalizeProvider(rawProvider, rawModel);
+      const model = String(rawModel || '').trim() || 'Unspecified';
+      const cost = Number(rawCredits) || 0;
+      const meta = providerMeta(provider);
+      let acc = providerMap.get(provider);
+      if (!acc) {
+        acc = {
+          provider,
+          label: meta.label,
+          unit: meta.unit,
+          total: 0,
+          count: 0,
+          modelsMap: new Map(),
+        };
+        providerMap.set(provider, acc);
+      }
+      acc.count += 1;
+      acc.total += cost;
+      const mKey = `${mediaType}::${model}`;
+      const mAcc = acc.modelsMap.get(mKey) || { model, mediaType, count: 0, total: 0 };
+      mAcc.count += 1;
+      mAcc.total += cost;
+      acc.modelsMap.set(mKey, mAcc);
+    };
+
+    for (const im of res.image_shots || []) {
+      addProviderRow('Image', (im as { provider?: string }).provider, im.model, im.credits);
+    }
+    for (const v of res.video_shots || []) {
+      addProviderRow('Video', (v as { provider?: string }).provider, v.model, v.credits);
+    }
+    for (const au of res.audio_shots || []) {
+      addProviderRow('Audio', (au as { provider?: string }).provider, au.model, au.credits);
+    }
+
+    credits.byProvider = Array.from(providerMap.values())
+      .map((acc) => ({
+        provider: acc.provider,
+        label: acc.label,
+        unit: acc.unit,
+        total: acc.total,
+        count: acc.count,
+        models: Array.from(acc.modelsMap.values()).sort((a, b) => b.total - a.total || b.count - a.count),
+      }))
+      .sort((a, b) => b.total - a.total || b.count - a.count);
   }
 }
 

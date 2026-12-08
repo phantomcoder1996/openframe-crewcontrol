@@ -2630,7 +2630,7 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
               <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
                 <div className="rounded-xl border border-[#E1D9EC] bg-[#2D2D30] p-4 text-white">
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-white/70">
-                    Total Credits Used
+                    Google Flow Credits
                   </div>
                   <div className="mt-1 font-mono text-2xl font-bold text-[#FFD700]">
                     {totalCost} cr
@@ -2671,6 +2671,56 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                   </div>
                 </div>
               </div>
+
+              {/* Breakdown by Tool / API */}
+              {outputs.credits.byProvider && outputs.credits.byProvider.length > 0 && (
+                <div className="overflow-hidden rounded-xl border border-[#E1D9EC]">
+                  <div className="border-b border-[#E1D9EC] bg-[#F7F6FA] px-4 py-2.5 text-xs font-semibold text-[#1E1E1E]">
+                    Cost Breakdown by Tool / API
+                  </div>
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-[#2D2D30] text-white">
+                      <tr>
+                        <th className="px-3 py-2">Tool / API</th>
+                        <th className="px-3 py-2">Models Used</th>
+                        <th className="px-3 py-2 font-mono text-right">Gens</th>
+                        <th className="px-3 py-2 font-mono text-right">Usage / Cost</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E1D9EC] bg-white">
+                      {outputs.credits.byProvider.map((prov) => (
+                        <tr key={prov.provider} className="hover:bg-[#F7F6FA]">
+                          <td className="px-3 py-2 font-semibold text-[#1E1E1E]">
+                            {prov.label}
+                          </td>
+                          <td className="px-3 py-2">
+                            <div className="flex flex-wrap gap-1.5">
+                              {prov.models.map((m) => (
+                                <span
+                                  key={`${m.mediaType}_${m.model}`}
+                                  className="inline-flex items-center gap-1 rounded bg-[#F7F6FA] border border-[#E1D9EC] px-1.5 py-0.5 font-mono text-[10px] text-[#2D2D30]"
+                                >
+                                  <span className="font-semibold">{m.model}</span>
+                                  <span className="text-[#2D2D30]/60">({m.count})</span>
+                                  {m.total > 0 && (
+                                    <span className="font-bold text-[#1E1E1E]">
+                                      · {m.total} {prov.unit}
+                                    </span>
+                                  )}
+                                </span>
+                              ))}
+                            </div>
+                          </td>
+                          <td className="px-3 py-2 font-mono text-right">{prov.count}</td>
+                          <td className="px-3 py-2 font-mono text-right font-bold text-[#1E1E1E]">
+                            {prov.total} {prov.unit}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
 
               {/* By Model & By Stage Tables */}
               <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">

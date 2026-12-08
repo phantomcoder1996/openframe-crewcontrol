@@ -449,9 +449,27 @@ export function App() {
                       >
                         Truth: {openSigs} open signal{openSigs === 1 ? '' : 's'}
                       </button>
-                      <span className="rounded bg-[#2D2D30] px-2 py-0.5 font-semibold text-[#FFD700]">
-                        Total: {totalCr} cr
-                      </span>
+                      {isCurrent && outputs.credits.byProvider && outputs.credits.byProvider.length > 0 ? (
+                        outputs.credits.byProvider
+                          .filter((p) => p.total > 0 || p.provider === 'google_flow')
+                          .map((p) => (
+                            <span
+                              key={p.provider}
+                              className={`rounded px-2 py-0.5 font-semibold ${
+                                p.provider === 'google_flow'
+                                  ? 'bg-[#2D2D30] text-[#FFD700]'
+                                  : 'border border-[#E1D9EC] bg-white text-[#2D2D30]'
+                              }`}
+                              title={`${p.label}: ${p.total} ${p.unit} (${p.count} gens)`}
+                            >
+                              {p.label}: {p.total} {p.unit}
+                            </span>
+                          ))
+                      ) : (
+                        <span className="rounded bg-[#2D2D30] px-2 py-0.5 font-semibold text-[#FFD700]">
+                          Flow: {totalCr} cr
+                        </span>
+                      )}
                       <span
                         className={`rounded px-2 py-0.5 font-semibold ${
                           wasteCr > 0

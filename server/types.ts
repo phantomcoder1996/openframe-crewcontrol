@@ -149,10 +149,27 @@ export interface GenerationCostEntry {
   model?: string;
 }
 
+export interface ProviderModelBreakdown {
+  model: string;
+  mediaType: 'Image' | 'Video' | 'Audio';
+  count: number;
+  total: number;
+}
+
+export interface ProviderCreditSummary {
+  provider: string;
+  label: string;
+  unit: string;
+  total: number;
+  count: number;
+  models: ProviderModelBreakdown[];
+}
+
 export interface ProjectCredits {
   stages: Record<StageCreditKey, number>;
   generations: Record<string, number>;
   details?: Record<string, GenerationCostEntry>;
+  byProvider?: ProviderCreditSummary[];
 }
 
 export interface ProjectSummary {
