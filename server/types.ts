@@ -67,6 +67,7 @@ export interface TruthCandidate {
   dbId?: number;
   localUri: string;
   mediaUrl?: string;
+  hasAudio?: boolean;
   flowHandle?: string;
   label?: string;
   model?: string;

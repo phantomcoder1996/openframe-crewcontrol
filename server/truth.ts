@@ -340,9 +340,9 @@ function overlayDbSignals(
   const res = runDbQueryCached(workdir, dbPath) as {
     assets?: Array<{ asset_id: string; asset_tag?: string; provider_handle?: string; approval_status?: string; review_note?: string }>;
     shots?: Array<{ shot_id: string; approval_status?: string; review_note?: string }>;
-    image_shots?: Array<{ id: number; shot_id: string; frame_role: string; take_number: number; model?: string; image_path?: string; provider_handle?: string; credits?: number; approval_status?: string; review_note?: string; created_at?: string }>;
-    video_shots?: Array<{ id: number; shot_id: string; take_number: number; model?: string; video_path?: string; provider_handle?: string; credits?: number; approval_status?: string; review_note?: string; created_at?: string }>;
-    audio_shots?: Array<{ id: number; shot_id: string; stem_type?: string; language?: string; take_number: number; model?: string; prompt?: string; audio_path?: string; provider_handle?: string; credits?: number; approval_status?: string; review_note?: string; created_at?: string }>;
+    image_shots?: Array<{ id: number; shot_id: string; frame_role: string; take_number: number; model?: string; prompt?: string; provider_prompt?: string; image_path?: string; provider_handle?: string; credits?: number; approval_status?: string; review_note?: string; created_at?: string }>;
+    video_shots?: Array<{ id: number; shot_id: string; take_number: number; model?: string; prompt?: string; provider_prompt?: string; video_path?: string; provider_handle?: string; credits?: number; approval_status?: string; review_note?: string; created_at?: string }>;
+    audio_shots?: Array<{ id: number; shot_id: string; stem_type?: string; language?: string; take_number: number; model?: string; prompt?: string; audio_path?: string; has_audio?: number | boolean; provider_handle?: string; credits?: number; approval_status?: string; review_note?: string; created_at?: string }>;
     signals?: Array<{
       id: number;
       scene_id?: string;
@@ -403,6 +403,7 @@ function overlayDbSignals(
         flowHandle: r.provider_handle || undefined,
         label: `Take ${r.take_number}`,
         model: r.model || undefined,
+        prompt: r.prompt || r.provider_prompt || undefined,
         credits: r.credits || 0,
         approvalStatus: effStatus,
         createdAt: r.created_at || item.updatedAt,
@@ -444,6 +445,7 @@ function overlayDbSignals(
         flowHandle: r.provider_handle || undefined,
         label: `Take ${r.take_number}`,
         model: r.model || undefined,
+        prompt: r.prompt || r.provider_prompt || undefined,
         credits: r.credits || 0,
         approvalStatus: effStatus,
         createdAt: r.created_at || item.updatedAt,
@@ -483,18 +485,21 @@ function overlayDbSignals(
       };
       truth.items[key] = item;
     }
+    const rowHasAudio = (r: NonNullable<typeof res.audio_shots>[number]) =>
+      r.has_audio === undefined ? Boolean(r.audio_path && r.audio_path.trim()) : Boolean(r.has_audio);
     const sorted = [...rows].sort((a, b) => (a.take_number - b.take_number) || (a.id - b.id));
     const lockedByLang = new Set<string>();
     for (const r of sorted) {
-      if (r.approval_status === 'locked') lockedByLang.add((r.language || 'en').toLowerCase());
+      if (r.approval_status === 'locked' && rowHasAudio(r)) lockedByLang.add((r.language || 'en').toLowerCase());
     }
     const lastIdxByLang = new Map<string, number>();
     sorted.forEach((r, idx) => {
-      if (r.approval_status !== 'rejected') lastIdxByLang.set((r.language || 'en').toLowerCase(), idx);
+      if (rowHasAudio(r) && r.approval_status !== 'rejected') lastIdxByLang.set((r.language || 'en').toLowerCase(), idx);
     });
     item.candidates = sorted.map((r, idx) => {
       const langKey = (r.language || 'en').toLowerCase();
-      const isLastInLang = !lockedByLang.has(langKey) && lastIdxByLang.get(langKey) === idx;
+      const hasAudio = rowHasAudio(r);
+      const isLastInLang = hasAudio && !lockedByLang.has(langKey) && lastIdxByLang.get(langKey) === idx;
       const effStatus = isLastInLang
         ? 'locked'
         : ((r.approval_status as TruthCandidate['approvalStatus']) || 'pending');
@@ -504,6 +509,7 @@ function overlayDbSignals(
         dbId: r.id,
         localUri: r.audio_path || '',
         mediaUrl: r.audio_path ? toMediaUrl(projectName, r.audio_path) : undefined,
+        hasAudio,
         flowHandle: r.provider_handle || undefined,
         label: `${prefix} T${r.take_number}`,
         model: r.model || undefined,
@@ -514,7 +520,11 @@ function overlayDbSignals(
         createdAt: r.created_at || item.updatedAt,
       };
     });
-    const lockedCand = item.candidates.find((c) => c.approvalStatus === 'locked') || item.candidates[item.candidates.length - 1];
+    const playableAudio = item.candidates.filter((c) => c.hasAudio !== false && Boolean(c.mediaUrl));
+    const lockedCand =
+      playableAudio.find((c) => c.approvalStatus === 'locked') ||
+      playableAudio[playableAudio.length - 1] ||
+      item.candidates[item.candidates.length - 1];
     if (lockedCand) {
       item.selectedCandidateId = lockedCand.id;
       item.approvedUri = lockedCand.localUri;

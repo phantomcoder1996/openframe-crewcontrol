@@ -32,6 +32,7 @@ import type {
   ProjectCredits,
   ProjectOutputs,
   StageCreditKey,
+  TruthCandidate,
   VideoConditioningMode,
   VideoPromptItem,
 } from '../types';
@@ -744,9 +745,36 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
   const [lightboxGallery, setLightboxGallery] = useState<LightboxItem[]>([]);
 
   const copyText = async (id: string, text: string) => {
-    await navigator.clipboard.writeText(text);
-    setCopiedId(id);
-    setTimeout(() => setCopiedId((curr) => (curr === id ? null : curr)), 1800);
+    const syncFallbackCopy = () => {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      ta.style.top = '0';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    };
+
+    let copied = false;
+    if (window.isSecureContext && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      } catch {
+        copied = syncFallbackCopy();
+      }
+    } else {
+      copied = syncFallbackCopy();
+    }
+    if (copied) {
+      setCopiedId(id);
+      setTimeout(() => setCopiedId((curr) => (curr === id ? null : curr)), 1800);
+    }
   };
 
   // Reset open drawers when project changes
@@ -873,28 +901,33 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
     setExpandedKfPrompts((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
-  const buildVideoFlowPayload = (vp: VideoPromptItem) =>
+  const buildVideoFlowPayload = (vp: VideoPromptItem, activeCand?: TruthCandidate) =>
     JSON.stringify(
       {
         type: 'video',
-        model: vp.model,
+        model: activeCand?.model || vp.model,
         duration: vp.flowDuration ?? 8,
         ...(vp.resolution ? { resolution: vp.resolution } : {}),
         ...(vp.firstFrame ? { first_frame: vp.firstFrame } : {}),
         ...(vp.lastFrame ? { last_frame: vp.lastFrame } : {}),
         ...(vp.referenceImages?.length ? { reference_images: vp.referenceImages } : {}),
         ...(vp.onScreenText !== undefined ? { on_screen_text: vp.onScreenText } : {}),
-        prompt: vp.flowPrompt || vp.fullPrompt,
+        prompt: activeCand?.prompt || vp.flowPrompt || vp.fullPrompt,
       },
       null,
       2
     );
 
-  const buildKeyframeFlowPayload = (kf: KeyframePair, frame: '0' | 'N') => {
+  const buildKeyframeFlowPayload = (
+    kf: KeyframePair,
+    frame: '0' | 'N',
+    activeCand?: TruthCandidate
+  ) => {
     const prompt =
-      frame === '0'
+      activeCand?.prompt ||
+      (frame === '0'
         ? kf.frame0FlowPrompt || kf.frame0Prompt || ''
-        : kf.frameNFlowPrompt || kf.frameNPrompt || '';
+        : kf.frameNFlowPrompt || kf.frameNPrompt || '');
     const refs = frame === '0' ? kf.frame0Refs : kf.frameNRefs;
     return JSON.stringify(
       {
@@ -1510,8 +1543,6 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                       {slots.map((slot) => {
                         const expandKey = `${kf.shotId}_F${slot.side}`;
                         const isExpanded = Boolean(expandedKfPrompts[expandKey]);
-                        const hasAnyPrompt = Boolean(slot.flowPrompt || slot.fullPrompt);
-                        const copyTarget = slot.flowPrompt || slot.fullPrompt || '';
                         const copyBtnId = `kf_copy_${expandKey}`;
                         const jsonBtnId = `kf_json_${expandKey}`;
                         const kfTruth = slot.truth;
@@ -1527,6 +1558,11 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                           Math.max(0, activeKfTakeIdx[expandKey] ?? defaultLockedIdx)
                         );
                         const activeCand = cands[activeIdx];
+                        const hasAnyPrompt = Boolean(
+                          activeCand?.prompt || slot.flowPrompt || slot.fullPrompt
+                        );
+                        const copyTarget =
+                          activeCand?.prompt || slot.flowPrompt || slot.fullPrompt || '';
                         const displayMediaUrl = activeCand?.mediaUrl || slot.media?.url;
                         const usedModel = activeCand?.model || 'nano-banana-pro';
                         const isActiveLocked =
@@ -1574,10 +1610,13 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                                   <button
                                     type="button"
                                     onClick={() =>
-                                      void copyText(jsonBtnId, buildKeyframeFlowPayload(kf, slot.side))
+                                      void copyText(
+                                        jsonBtnId,
+                                        buildKeyframeFlowPayload(kf, slot.side, activeCand)
+                                      )
                                     }
                                     className="inline-flex items-center gap-1 rounded bg-white/80 px-1.5 py-0.5 text-[9px] text-[#2D2D30] hover:bg-white"
-                                    title="Copy flow_generate image JSON"
+                                    title="Copy image prompt JSON"
                                   >
                                     {copiedId === jsonBtnId ? (
                                       <>
@@ -1585,7 +1624,7 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                                       </>
                                     ) : (
                                       <>
-                                        <Copy className="h-2.5 w-2.5" /> Flow JSON
+                                        <Copy className="h-2.5 w-2.5" /> Prompt JSON
                                       </>
                                     )}
                                   </button>
@@ -1773,9 +1812,9 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                                   </button>
                                 </div>
 
-                                {isExpanded && slot.fullPrompt && (
+                                {isExpanded && (activeCand?.prompt || slot.fullPrompt) && (
                                   <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-md bg-[#1E1E1E] p-2.5 font-mono text-[10px] leading-relaxed text-[#F7F6FA]">
-                                    {slot.fullPrompt}
+                                    {activeCand?.prompt || slot.fullPrompt}
                                   </pre>
                                 )}
                               </div>
@@ -1836,10 +1875,25 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
               </div>
             ) : (
               outputs.videoPrompts.map((vp) => {
-                const flowPayload = buildVideoFlowPayload(vp);
                 const variant = videoVariantMode[vp.shotId] || 'omni';
+                const vidTruthId = `video:${vp.shotId}`;
+                const vidTruth = outputs.truth?.items[vidTruthId];
+                const cands = vidTruth?.candidates || [];
+                const defaultLockedIdx = Math.max(
+                  0,
+                  cands.findIndex((c) => c.approvalStatus === 'locked') !== -1
+                    ? cands.findIndex((c) => c.approvalStatus === 'locked')
+                    : cands.length - 1
+                );
+                const activeIdx = Math.min(
+                  cands.length > 0 ? cands.length - 1 : 0,
+                  Math.max(0, activeKfTakeIdx[vidTruthId] ?? defaultLockedIdx)
+                );
+                const activeCand = cands[activeIdx];
+                const flowPayload = buildVideoFlowPayload(vp, activeCand);
                 const leftPromptText =
-                  variant === 'veo' && vp.veoPrompt ? vp.veoPrompt : vp.fullPrompt;
+                  activeCand?.prompt ||
+                  (variant === 'veo' && vp.veoPrompt ? vp.veoPrompt : vp.fullPrompt);
 
                 return (
                   <div
@@ -1847,20 +1901,6 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                     className="rounded-xl border border-[#E1D9EC] bg-[#F7F6FA] p-4"
                   >
                     {(() => {
-                      const vidTruthId = `video:${vp.shotId}`;
-                      const vidTruth = outputs.truth?.items[vidTruthId];
-                      const cands = vidTruth?.candidates || [];
-                      const defaultLockedIdx = Math.max(
-                        0,
-                        cands.findIndex((c) => c.approvalStatus === 'locked') !== -1
-                          ? cands.findIndex((c) => c.approvalStatus === 'locked')
-                          : cands.length - 1
-                      );
-                      const activeIdx = Math.min(
-                        cands.length > 0 ? cands.length - 1 : 0,
-                        Math.max(0, activeKfTakeIdx[vidTruthId] ?? defaultLockedIdx)
-                      );
-                      const activeCand = cands[activeIdx];
                       const usedModel = activeCand?.model || vp.model;
                       const isActiveLocked =
                         Boolean(activeCand) &&
@@ -1929,12 +1969,12 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                                 {copiedId === vp.shotId ? (
                                   <>
                                     <Check className="h-3.5 w-3.5 text-emerald-600" />
-                                    Copied flow_generate JSON
+                                    Copied Prompt JSON
                                   </>
                                 ) : (
                                   <>
                                     <Copy className="h-3.5 w-3.5" />
-                                    Copy flow_generate JSON
+                                    Copy Prompt JSON
                                   </>
                                 )}
                               </button>
@@ -2056,7 +2096,11 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                     })()}
 
                     <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-                      <div className="rounded-lg border border-[#E1D9EC] bg-white p-3">
+                      <div
+                        className={`rounded-lg border border-[#E1D9EC] bg-white p-3 ${
+                          vp.flowPrompt ? '' : 'lg:col-span-2'
+                        }`}
+                      >
                         <div className="mb-1.5 flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
                             <span className="font-mono text-[10px] font-semibold uppercase text-[#2D2D30]/60">
@@ -2121,43 +2165,28 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                         </pre>
                       </div>
 
-                      <div className="rounded-lg border border-[#E1D9EC] bg-[#1E1E1E] p-3 text-white">
-                        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] font-semibold uppercase text-[#FFD700]">
-                          <span>
-                            {vp.flowPrompt ? '[FLOW COMPOSER PROMPT]' : 'FRAME ANCHORS & METADATA'}
-                          </span>
-                          <div className="flex items-center gap-2">
-                            {vp.firstFrame && (
-                              <span className="truncate max-w-[220px] text-white/60">
-                                {vp.firstFrame}
-                              </span>
-                            )}
-                            {vp.flowPrompt && (
-                              <button
-                                type="button"
-                                onClick={() => void copyText(`${vp.shotId}_flow`, vp.flowPrompt)}
-                                className="inline-flex items-center gap-1 rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-white hover:bg-white/20"
-                              >
-                                {copiedId === `${vp.shotId}_flow` ? (
-                                  <Check className="h-2.5 w-2.5 text-emerald-400" />
-                                ) : (
-                                  <Copy className="h-2.5 w-2.5" />
-                                )}
-                                Copy
-                              </button>
-                            )}
+                      {vp.flowPrompt && (
+                        <div className="rounded-lg border border-[#E1D9EC] bg-[#1E1E1E] p-3 text-white">
+                          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] font-semibold uppercase text-[#FFD700]">
+                            <span>[FLOW COMPOSER PROMPT]</span>
+                            <button
+                              type="button"
+                              onClick={() => void copyText(`${vp.shotId}_flow`, vp.flowPrompt)}
+                              className="inline-flex items-center gap-1 rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-white hover:bg-white/20"
+                            >
+                              {copiedId === `${vp.shotId}_flow` ? (
+                                <Check className="h-2.5 w-2.5 text-emerald-400" />
+                              ) : (
+                                <Copy className="h-2.5 w-2.5" />
+                              )}
+                              Copy
+                            </button>
                           </div>
-                        </div>
-                        {vp.flowPrompt ? (
                           <p className="max-h-44 overflow-y-auto font-mono text-[11px] leading-relaxed text-white/90">
                             {vp.flowPrompt}
                           </p>
-                        ) : (
-                          <p className="font-mono text-[11px] leading-relaxed text-white/70">
-                            Dual Omni + Veo 3.1 technical prompts loaded on the left. Toggle Omni / Veo 3.1 above to inspect both paradigms.
-                          </p>
-                        )}
-                      </div>
+                        </div>
+                      )}
                     </div>
                   </div>
                 );
@@ -2243,11 +2272,11 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                   >
                     {copiedId === 'flow_assemble' ? (
                       <>
-                        <Check className="h-3.5 w-3.5" /> Copied flow_assemble JSON
+                        <Check className="h-3.5 w-3.5" /> Copied Assemble JSON
                       </>
                     ) : (
                       <>
-                        <Play className="h-3.5 w-3.5" /> Copy flow_assemble JSON
+                        <Play className="h-3.5 w-3.5" /> Copy Assemble JSON
                       </>
                     )}
                   </button>
@@ -2293,6 +2322,7 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                     const cands = allCands.filter(
                       (c) =>
                         (c.language || 'en').toLowerCase() === selectedLang &&
+                        c.hasAudio !== false &&
                         Boolean(c.mediaUrl)
                     );
                     const takeKey = `${shotId}__${selectedLang}`;
@@ -2372,12 +2402,14 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                             const langHasLock = allCands.some(
                               (c) =>
                                 (c.language || 'en').toLowerCase() === lang &&
+                                c.hasAudio !== false &&
                                 Boolean(c.mediaUrl) &&
                                 c.approvalStatus === 'locked'
                             );
                             const langCount = allCands.filter(
                               (c) =>
                                 (c.language || 'en').toLowerCase() === lang &&
+                                c.hasAudio !== false &&
                                 Boolean(c.mediaUrl)
                             ).length;
                             return (
@@ -2439,9 +2471,36 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                                 </button>
                               )}
                             </div>
-                            <p className="truncate font-mono text-[9px] text-[#2D2D30]/60">
-                              {activeCand.localUri}
-                            </p>
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="truncate font-mono text-[9px] text-[#2D2D30]/60">
+                                {activeCand.localUri}
+                              </p>
+                              {activeCand.prompt && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void copyText(`aud_${shotId}_${activeCand.id}`, activeCand.prompt!)
+                                  }
+                                  className="inline-flex shrink-0 items-center gap-1 rounded border border-[#E1D9EC] px-1.5 py-0.5 font-mono text-[9px] font-medium text-[#2D2D30] hover:bg-[#F7F6FA]"
+                                  title="Copy prompt for selected take"
+                                >
+                                  {copiedId === `aud_${shotId}_${activeCand.id}` ? (
+                                    <>
+                                      <Check className="h-2.5 w-2.5 text-emerald-600" /> Copied
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Copy className="h-2.5 w-2.5" /> Copy Prompt
+                                    </>
+                                  )}
+                                </button>
+                              )}
+                            </div>
+                            {activeCand.prompt && (
+                              <p className="line-clamp-2 rounded bg-[#F7F6FA] px-2 py-1 font-mono text-[9px] text-[#2D2D30]/80">
+                                {activeCand.prompt}
+                              </p>
+                            )}
                           </div>
                         ) : (
                           <div className="rounded-lg border border-dashed border-[#E1D9EC] bg-[#F7F6FA] px-3 py-3 text-center text-[11px] text-[#2D2D30]/60">
@@ -3021,9 +3080,13 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
         dbPromptsByLang={(() => {
           const item = recordTarget?.shotId ? outputs.truth?.items[`audio:${recordTarget.shotId}`] : undefined;
           const map: Record<string, string> = {};
+          const unrecordedSet = new Set<string>();
           for (const c of item?.candidates || []) {
             if (c.language && c.prompt) {
-              if (c.approvalStatus === 'locked' || !map[c.language]) {
+              if (c.hasAudio === false) {
+                map[c.language] = c.prompt;
+                unrecordedSet.add(c.language);
+              } else if (!unrecordedSet.has(c.language) && (c.approvalStatus === 'locked' || !map[c.language])) {
                 map[c.language] = c.prompt;
               }
             }
