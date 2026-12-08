@@ -419,8 +419,19 @@ const AudioRecordModal: React.FC<AudioRecordModalProps> = ({
   const chunksRef = useRef<BlobPart[]>([]);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
+  const dbLanguages = Array.from(
+    new Set(
+      Object.keys(dbPromptsByLang || {})
+        .map((l) => l.trim().toLowerCase())
+        .filter(Boolean)
+    )
+  );
+  const availableLanguages =
+    dbLanguages.length > 0 ? dbLanguages : [(initialLanguage || 'en').trim().toLowerCase()];
+
   useEffect(() => {
-    setLanguage(initialLanguage || 'en');
+    const initLang = (initialLanguage || 'en').trim().toLowerCase();
+    setLanguage(availableLanguages.includes(initLang) ? initLang : availableLanguages[0]);
     setAudioBlob(null);
     setPreviewUrl(null);
     setElapsedSec(0);
@@ -575,7 +586,7 @@ const AudioRecordModal: React.FC<AudioRecordModalProps> = ({
             <span className="font-mono text-[11px] font-semibold text-[#2D2D30]/70">
               Language:
             </span>
-            {['en', 'ar', 'es', 'fr', 'custom'].map((lang) => (
+            {availableLanguages.map((lang) => (
               <button
                 key={lang}
                 type="button"
@@ -590,15 +601,6 @@ const AudioRecordModal: React.FC<AudioRecordModalProps> = ({
                 {lang}
               </button>
             ))}
-            {language === 'custom' && (
-              <input
-                type="text"
-                value={customLang}
-                onChange={(e) => setCustomLang(e.target.value)}
-                placeholder="e.g. de, jp"
-                className="w-24 rounded-lg border border-[#E1D9EC] px-2 py-1 font-mono text-xs"
-              />
-            )}
           </div>
 
           {/* Teleprompter Script Board */}
