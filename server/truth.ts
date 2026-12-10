@@ -319,13 +319,22 @@ function mapTruthItemToDbTarget(itemId: string, item?: TruthItem): { table: stri
   if (itemId.startsWith('asset:') || itemId.startsWith('prop:') || item?.category === 'asset' || item?.category === 'prop') {
     return { table: 'asset', targetId: item?.title || itemId.replace(/^(asset|prop):/, ''), shotId: sid, sceneId };
   }
-  if (itemId.startsWith('sfx:') && item) {
+  if (item) {
     const activeId =
       item.candidates.find((c) => c.id === item.selectedCandidateId)?.dbId ||
       item.candidates.find((c) => c.approvalStatus === 'locked')?.dbId ||
+      item.candidates.find((c) => c.approvalStatus === 'approved')?.dbId ||
       item.candidates[item.candidates.length - 1]?.dbId;
     if (activeId) {
-      return { table: 'audio_shot', targetId: String(activeId), shotId: sid, sceneId };
+      if (item.category === 'keyframe' || itemId.startsWith('kf:')) {
+        return { table: 'image_shot', targetId: String(activeId), shotId: sid, sceneId };
+      }
+      if (item.category === 'video' || itemId.startsWith('video:')) {
+        return { table: 'video_shot', targetId: String(activeId), shotId: sid, sceneId };
+      }
+      if (item.category === 'audio' || itemId.startsWith('audio:') || itemId.startsWith('sfx:')) {
+        return { table: 'audio_shot', targetId: String(activeId), shotId: sid, sceneId };
+      }
     }
   }
   if (sid) {
