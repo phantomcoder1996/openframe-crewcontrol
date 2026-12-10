@@ -358,7 +358,24 @@ function overlayDbSignals(
       regens?: number;
       stages?: Record<StageCreditKey, number>;
       generations?: Record<string, number>;
-      details?: Record<string, { unitCost: number; regens: number; totalCredits?: number; wastedCredits?: number; model?: string }>;
+      details?: Record<string, { unitCost: number; regens: number; totalCredits?: number; wastedCredits?: number; provider?: string; model?: string }>;
+      by_provider?: Array<{
+        provider: string;
+        total: number;
+        effective?: number;
+        wasted?: number;
+        regens?: number;
+        count: number;
+        models: Array<{
+          model: string;
+          mediaType: 'Image' | 'Video' | 'Audio';
+          count: number;
+          regens?: number;
+          effective?: number;
+          wasted?: number;
+          total: number;
+        }>;
+      }>;
     };
     signals?: Array<{
       id: number;
@@ -728,26 +745,43 @@ function overlayDbSignals(
       acc.modelsMap.set(mKey, mAcc);
     };
 
-    for (const im of res.image_shots || []) {
-      addProviderRow('Image', (im as { provider?: string }).provider, im.model, im.credits);
-    }
-    for (const v of res.video_shots || []) {
-      addProviderRow('Video', (v as { provider?: string }).provider, v.model, v.credits);
-    }
-    for (const au of res.audio_shots || []) {
-      addProviderRow('Audio', (au as { provider?: string }).provider, au.model, au.credits);
-    }
+    if (res.credits_summary?.by_provider) {
+      credits.byProvider = res.credits_summary.by_provider.map((p) => {
+        const meta = providerMeta(p.provider);
+        return {
+          provider: p.provider,
+          label: meta.label,
+          unit: meta.unit,
+          total: p.total,
+          effective: p.effective,
+          wasted: p.wasted,
+          regens: p.regens,
+          count: p.count,
+          models: p.models || [],
+        };
+      });
+    } else {
+      for (const im of res.image_shots || []) {
+        addProviderRow('Image', (im as { provider?: string }).provider, im.model, im.credits);
+      }
+      for (const v of res.video_shots || []) {
+        addProviderRow('Video', (v as { provider?: string }).provider, v.model, v.credits);
+      }
+      for (const au of res.audio_shots || []) {
+        addProviderRow('Audio', (au as { provider?: string }).provider, au.model, au.credits);
+      }
 
-    credits.byProvider = Array.from(providerMap.values())
-      .map((acc) => ({
-        provider: acc.provider,
-        label: acc.label,
-        unit: acc.unit,
-        total: acc.total,
-        count: acc.count,
-        models: Array.from(acc.modelsMap.values()).sort((a, b) => b.total - a.total || b.count - a.count),
-      }))
-      .sort((a, b) => b.total - a.total || b.count - a.count);
+      credits.byProvider = Array.from(providerMap.values())
+        .map((acc) => ({
+          provider: acc.provider,
+          label: acc.label,
+          unit: acc.unit,
+          total: acc.total,
+          count: acc.count,
+          models: Array.from(acc.modelsMap.values()).sort((a, b) => b.total - a.total || b.count - a.count),
+        }))
+        .sort((a, b) => b.total - a.total || b.count - a.count);
+    }
   }
 }
 

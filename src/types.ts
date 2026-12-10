@@ -150,6 +150,7 @@ export interface GenerationCostEntry {
   regens: number;
   totalCredits?: number;
   wastedCredits?: number;
+  provider?: string;
   model?: string;
 }
 
@@ -157,6 +158,9 @@ export interface ProviderModelBreakdown {
   model: string;
   mediaType: 'Image' | 'Video' | 'Audio';
   count: number;
+  regens?: number;
+  effective?: number;
+  wasted?: number;
   total: number;
 }
 
@@ -165,6 +169,9 @@ export interface ProviderCreditSummary {
   label: string;
   unit: string;
   total: number;
+  effective?: number;
+  wasted?: number;
+  regens?: number;
   count: number;
   models: ProviderModelBreakdown[];
 }
