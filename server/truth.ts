@@ -399,7 +399,7 @@ function overlayDbSignals(
       signal_type: string;
       instruction?: string;
       created_at?: string;
-      dependents?: Array<{ table: string; id: string; shot_id: string; reason: string; approval_status: string }>;
+      dependents?: Array<{ table: string; id: string; shot_id: string; label?: string; reason: string; approval_status: string }>;
     }>;
   } | null;
   if (!res) return;

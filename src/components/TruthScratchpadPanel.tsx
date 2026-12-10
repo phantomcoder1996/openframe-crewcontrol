@@ -345,6 +345,7 @@ interface DbSignalRow {
     table: string;
     id: string;
     shot_id: string;
+    label?: string;
     reason: string;
     approval_status: string;
   }>;
@@ -478,7 +479,7 @@ export const TruthScratchpadPanel: React.FC<TruthScratchpadPanelProps> = ({
                         className="rounded border border-[#E1D9EC] bg-[#F7F6FA] px-1.5 py-0.5 font-mono text-[9px] text-[#2D2D30]"
                         title={dep.reason}
                       >
-                        {dep.table} #{dep.id} ({dep.approval_status})
+                        {dep.label || dep.shot_id} ({dep.approval_status})
                       </span>
                     ))}
                   </div>
