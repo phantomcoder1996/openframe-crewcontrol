@@ -439,7 +439,7 @@ function overlayDbSignals(
     const sorted = [...rows].sort((a, b) => (a.take_number - b.take_number) || (a.id - b.id));
     item.candidates = sorted.map((r, idx) => {
       const isLast = idx === sorted.length - 1;
-      const effStatus = (!hasExplicitLock && isLast && r.approval_status !== 'rejected')
+      const effStatus = (!hasExplicitLock && isLast && r.approval_status === 'approved')
         ? 'locked'
         : ((r.approval_status as TruthCandidate['approvalStatus']) || 'pending');
       return {
@@ -481,7 +481,7 @@ function overlayDbSignals(
     const sorted = [...rows].sort((a, b) => (a.take_number - b.take_number) || (a.id - b.id));
     item.candidates = sorted.map((r, idx) => {
       const isLast = idx === sorted.length - 1;
-      const effStatus = (!hasExplicitLock && isLast && r.approval_status !== 'rejected')
+      const effStatus = (!hasExplicitLock && isLast && r.approval_status === 'approved')
         ? 'locked'
         : ((r.approval_status as TruthCandidate['approvalStatus']) || 'pending');
       return {
@@ -1396,13 +1396,28 @@ export function applyTruthAction(
   const dbPath = path.join(projectDir, 'movie_memory.db');
   if (fs.existsSync(dbPath)) {
     if (payload.type === 'set_status' || payload.type === 'select_candidate') {
-      const targetItem = truth.items[payload.type === 'set_status' ? payload.itemId : payload.itemId];
+      const targetItem = truth.items[payload.itemId];
       if (targetItem) {
         const mapped = mapTruthItemToDbTarget(targetItem.id, targetItem);
         const dbStatus = mapTruthStatusToDb(targetItem.status);
-        const args = ['db-update', '--db', dbPath, '--type', mapped.table, '--id', mapped.targetId, '--status', dbStatus];
-        if (targetItem.humanNote) args.push('--note', targetItem.humanNote);
-        runDbCli(workdir, args);
+        const activeCand =
+          targetItem.candidates.find((c) => c.id === targetItem.selectedCandidateId) ||
+          targetItem.candidates[targetItem.candidates.length - 1];
+        if (activeCand?.dbId && (targetItem.category === 'keyframe' || targetItem.category === 'video' || targetItem.category === 'audio')) {
+          const takeTable =
+            targetItem.category === 'keyframe'
+              ? 'image_shot'
+              : targetItem.category === 'video'
+              ? 'video_shot'
+              : 'audio_shot';
+          const takeArgs = ['db-update', '--db', dbPath, '--type', takeTable, '--id', String(activeCand.dbId), '--status', dbStatus];
+          if (targetItem.humanNote) takeArgs.push('--note', targetItem.humanNote);
+          runDbCli(workdir, takeArgs);
+        } else {
+          const args = ['db-update', '--db', dbPath, '--type', mapped.table, '--id', mapped.targetId, '--status', dbStatus];
+          if (targetItem.humanNote) args.push('--note', targetItem.humanNote);
+          runDbCli(workdir, args);
+        }
         if (payload.type === 'set_status' && payload.status === 'needs_regen') {
           const sigArgs = [
             'db-signal-add', '--db', dbPath,

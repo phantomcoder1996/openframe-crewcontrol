@@ -1695,11 +1695,18 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                                       type="checkbox"
                                       checked={isActiveAccepted}
                                       onChange={(e) => {
+                                        const nextStatus = e.target.checked ? 'approved' : 'rejected';
                                         if (activeCand.dbId) {
                                           void onTruthAction?.({
                                             type: 'update_image_shot',
                                             id: activeCand.dbId,
-                                            status: e.target.checked ? 'approved' : 'rejected',
+                                            status: nextStatus,
+                                          });
+                                        } else {
+                                          void onTruthAction?.({
+                                            type: 'set_status',
+                                            itemId: expandKey,
+                                            status: e.target.checked ? 'approved' : 'needs_regen',
                                           });
                                         }
                                       }}
@@ -2034,11 +2041,18 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                                         type="checkbox"
                                         checked={isActiveAccepted}
                                         onChange={(e) => {
+                                          const nextStatus = e.target.checked ? 'approved' : 'rejected';
                                           if (activeCand.dbId) {
                                             void onTruthAction?.({
                                               type: 'update_video_shot',
                                               id: activeCand.dbId,
-                                              status: e.target.checked ? 'approved' : 'rejected',
+                                              status: nextStatus,
+                                            });
+                                          } else {
+                                            void onTruthAction?.({
+                                              type: 'set_status',
+                                              itemId: vidTruthId,
+                                              status: e.target.checked ? 'approved' : 'needs_regen',
                                             });
                                           }
                                         }}
