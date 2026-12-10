@@ -678,7 +678,7 @@ function overlayDbSignals(
         case 'google_flow':
           return { label: 'Google Flow', unit: 'cr' };
         case 'elevenlabs':
-          return { label: 'ElevenLabs', unit: 'chars' };
+          return { label: 'ElevenLabs', unit: 'cr' };
         case 'fish_audio':
           return { label: 'Fish Audio', unit: 'cr' };
         case 'human_mic':
