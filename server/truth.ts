@@ -280,18 +280,21 @@ function resolveCliPath(workdir: string): string | null {
   return cliCandidates.find((p) => fs.existsSync(p)) || null;
 }
 
-const dbQueryCache = new Map<string, { mtimeMs: number; data: unknown }>();
+const dbQueryCache = new Map<string, { mtimeMs: number; cliMtimeMs: number; data: unknown }>();
 
 function runDbQueryCached(workdir: string, dbPath: string): unknown | null {
   try {
     const mtimeMs = fs.statSync(dbPath).mtimeMs;
+    const cliPath = resolveCliPath(workdir);
+    const memDbPath = cliPath ? path.join(path.dirname(cliPath), 'memory_db.py') : '';
+    const cliMtimeMs = memDbPath && fs.existsSync(memDbPath) ? fs.statSync(memDbPath).mtimeMs : 0;
     const hit = dbQueryCache.get(dbPath);
-    if (hit && hit.mtimeMs === mtimeMs) {
+    if (hit && hit.mtimeMs === mtimeMs && hit.cliMtimeMs === cliMtimeMs) {
       return hit.data;
     }
     const data = runDbCli(workdir, ['db-query', '--db', dbPath]);
     if (data) {
-      dbQueryCache.set(dbPath, { mtimeMs, data });
+      dbQueryCache.set(dbPath, { mtimeMs, cliMtimeMs, data });
     }
     return data;
   } catch {
