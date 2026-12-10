@@ -316,6 +316,15 @@ function mapTruthItemToDbTarget(itemId: string, item?: TruthItem): { table: stri
   if (itemId.startsWith('asset:') || itemId.startsWith('prop:') || item?.category === 'asset' || item?.category === 'prop') {
     return { table: 'asset', targetId: item?.title || itemId.replace(/^(asset|prop):/, ''), shotId: sid, sceneId };
   }
+  if (itemId.startsWith('sfx:') && item) {
+    const activeId =
+      item.candidates.find((c) => c.id === item.selectedCandidateId)?.dbId ||
+      item.candidates.find((c) => c.approvalStatus === 'locked')?.dbId ||
+      item.candidates[item.candidates.length - 1]?.dbId;
+    if (activeId) {
+      return { table: 'audio_shot', targetId: String(activeId), shotId: sid, sceneId };
+    }
+  }
   if (sid) {
     return { table: 'shot', targetId: sid, shotId: sid, sceneId };
   }
@@ -462,22 +471,34 @@ function overlayDbSignals(
   }
 
   const audioGroups = new Map<string, NonNullable<typeof res.audio_shots>>();
+  const sfxGroups = new Map<string, NonNullable<typeof res.audio_shots>>();
   for (const au of res.audio_shots || []) {
-    const key = `audio:${au.shot_id}`;
-    const arr = audioGroups.get(key) || [];
-    arr.push(au);
-    audioGroups.set(key, arr);
+    const stem = (au.stem_type || 'DX').toUpperCase();
+    if (stem === 'DX') {
+      const key = `audio:${au.shot_id}`;
+      const arr = audioGroups.get(key) || [];
+      arr.push(au);
+      audioGroups.set(key, arr);
+    } else {
+      const cueKey = au.provider_handle || stem;
+      const key = `sfx:${au.shot_id}:${cueKey}`;
+      const arr = sfxGroups.get(key) || [];
+      arr.push(au);
+      sfxGroups.set(key, arr);
+    }
   }
-  for (const [key, rows] of audioGroups.entries()) {
-    const shotId = key.replace(/^audio:/, '');
+  for (const [key, rows] of [...audioGroups.entries(), ...sfxGroups.entries()]) {
+    const isSfx = key.startsWith('sfx:');
+    const shotId = isSfx ? (rows[0]?.shot_id || key.split(':')[1] || '') : key.replace(/^audio:/, '');
+    const cueLabel = isSfx ? (rows[0]?.provider_handle || rows[0]?.stem_type || 'SFX') : '';
     let item = truth.items[key];
     if (!item) {
       item = {
         id: key,
         category: 'audio',
         shotId,
-        title: `${shotId} Audio`,
-        ownerAgent: 'voice_director',
+        title: isSfx ? `${shotId} • ${cueLabel}` : `${shotId} Audio`,
+        ownerAgent: isSfx ? 'sound_designer' : 'voice_director',
         status: 'pending_review',
         dependsOn: [],
         candidates: [],
@@ -498,12 +519,13 @@ function overlayDbSignals(
     });
     item.candidates = sorted.map((r, idx) => {
       const langKey = (r.language || 'en').toLowerCase();
+      const stemType = (r.stem_type || 'DX').toUpperCase();
       const hasAudio = rowHasAudio(r);
       const isLastInLang = hasAudio && !lockedByLang.has(langKey) && lastIdxByLang.get(langKey) === idx;
       const effStatus = isLastInLang
         ? 'locked'
         : ((r.approval_status as TruthCandidate['approvalStatus']) || 'pending');
-      const prefix = r.language ? r.language.toUpperCase() : (r.stem_type || 'DX');
+      const prefix = isSfx ? stemType : (r.language ? r.language.toUpperCase() : stemType);
       return {
         id: `db_aud_${r.id}`,
         dbId: r.id,
@@ -515,6 +537,7 @@ function overlayDbSignals(
         model: r.model || undefined,
         credits: r.credits || 0,
         language: langKey,
+        stemType,
         prompt: r.prompt || undefined,
         approvalStatus: effStatus,
         createdAt: r.created_at || item.updatedAt,

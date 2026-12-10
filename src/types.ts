@@ -73,6 +73,7 @@ export interface TruthCandidate {
   model?: string;
   credits?: number;
   language?: string;
+  stemType?: string;
   prompt?: string;
   approvalStatus?: 'pending' | 'approved' | 'locked' | 'rejected';
   createdAt: string;

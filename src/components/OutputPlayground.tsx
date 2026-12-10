@@ -2589,6 +2589,251 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
               );
             })()}
 
+            {/* Sound Effects & Music Stems (SFX / MX / AMB from movie_memory.db) */}
+            {(() => {
+              const sfxItems = Object.values(outputs.truth?.items || {})
+                .filter((it) => it.id.startsWith('sfx:'))
+                .sort((a, b) => a.id.localeCompare(b.id));
+              if (sfxItems.length === 0) return null;
+
+              return (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <h4 className="font-mono text-xs font-bold uppercase tracking-wider text-[#2D2D30]">
+                      Sound Effects &amp; Music (SFX / MX) — {sfxItems.length} Cues
+                    </h4>
+                    <span className="font-mono text-[10px] text-[#2D2D30]/60">
+                      Loaded from movie_memory.db
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    {sfxItems.map((sfxItem) => {
+                      const cands = sfxItem.candidates.filter(
+                        (c) => c.hasAudio !== false && Boolean(c.mediaUrl)
+                      );
+                      const takeKey = sfxItem.id;
+                      const defaultLockedIdx = Math.max(
+                        0,
+                        cands.findIndex((c) => c.approvalStatus === 'locked') !== -1
+                          ? cands.findIndex((c) => c.approvalStatus === 'locked')
+                          : cands.length - 1
+                      );
+                      const activeIdx = Math.min(
+                        cands.length > 0 ? cands.length - 1 : 0,
+                        Math.max(0, activeKfTakeIdx[takeKey] ?? defaultLockedIdx)
+                      );
+                      const activeCand = cands[activeIdx];
+                      const stemLabel = activeCand?.stemType || 'SFX';
+                      const cueName = activeCand?.flowHandle || sfxItem.title.split('•')[1]?.trim() || sfxItem.shotId;
+                      const usedModel = activeCand?.model || 'elevenlabs-sound-effects';
+                      const isActiveLocked =
+                        Boolean(activeCand) &&
+                        (activeCand.approvalStatus === 'locked' ||
+                          (!cands.some((c) => c.approvalStatus === 'locked') &&
+                            activeIdx === cands.length - 1 &&
+                            activeCand.approvalStatus !== 'rejected'));
+                      const isActiveAccepted =
+                        Boolean(activeCand) &&
+                        (activeCand.approvalStatus === 'approved' ||
+                          activeCand.approvalStatus === 'locked' ||
+                          isActiveLocked);
+
+                      return (
+                        <div
+                          key={sfxItem.id}
+                          className="flex flex-col justify-between gap-2 rounded-xl border border-[#E1D9EC] bg-white p-3"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="rounded bg-[#2D2D30] px-2 py-0.5 font-mono text-[10px] font-semibold text-[#FFD700]">
+                                {sfxItem.shotId}
+                              </span>
+                              <span className="rounded bg-[#E1D9EC]/60 px-1.5 py-0.5 font-mono text-[9px] font-bold text-[#2D2D30]">
+                                {stemLabel}
+                              </span>
+                              <span className="font-mono text-[10px] font-semibold text-[#2D2D30]">
+                                {cueName}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              {activeCand && (
+                                <span
+                                  className="rounded border border-[#E1D9EC] bg-[#F7F6FA] px-1.5 py-0.5 font-mono text-[9px] font-medium text-[#2D2D30]/80"
+                                  title="Model used for this stem"
+                                >
+                                  {usedModel}
+                                </span>
+                              )}
+                              {onTruthAction && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setRegenTarget({
+                                      itemId: sfxItem.id,
+                                      label: `${sfxItem.shotId} (${cueName})`,
+                                    })
+                                  }
+                                  className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-amber-900 hover:bg-amber-100"
+                                  title="Queue regenerate signal in movie_memory.db signals table"
+                                >
+                                  ↻ Regen
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {activeCand?.mediaUrl ? (
+                            <div className="space-y-1">
+                              <div className="flex items-center gap-1">
+                                {cands.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setActiveKfTakeIdx((prev) => ({
+                                        ...prev,
+                                        [takeKey]: (activeIdx - 1 + cands.length) % cands.length,
+                                      }))
+                                    }
+                                    className="rounded border border-[#E1D9EC] p-1 text-[#2D2D30] hover:bg-[#F7F6FA]"
+                                    title="Previous take"
+                                  >
+                                    <ChevronLeft className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
+                                <audio src={activeCand.mediaUrl} controls className="h-8 w-full" />
+                                {cands.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setActiveKfTakeIdx((prev) => ({
+                                        ...prev,
+                                        [takeKey]: (activeIdx + 1) % cands.length,
+                                      }))
+                                    }
+                                    className="rounded border border-[#E1D9EC] p-1 text-[#2D2D30] hover:bg-[#F7F6FA]"
+                                    title="Next take"
+                                  >
+                                    <ChevronRight className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                              <div className="flex items-center justify-between gap-2">
+                                <p className="truncate font-mono text-[9px] text-[#2D2D30]/60">
+                                  {activeCand.localUri}
+                                </p>
+                                {activeCand.prompt && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void copyText(`sfx_${sfxItem.id}_${activeCand.id}`, activeCand.prompt!)
+                                    }
+                                    className="inline-flex shrink-0 items-center gap-1 rounded border border-[#E1D9EC] px-1.5 py-0.5 font-mono text-[9px] font-medium text-[#2D2D30] hover:bg-[#F7F6FA]"
+                                    title="Copy SFX prompt"
+                                  >
+                                    {copiedId === `sfx_${sfxItem.id}_${activeCand.id}` ? (
+                                      <>
+                                        <Check className="h-2.5 w-2.5 text-emerald-600" /> Copied
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Copy className="h-2.5 w-2.5" /> Copy Prompt
+                                      </>
+                                    )}
+                                  </button>
+                                )}
+                              </div>
+                              {activeCand.prompt && (
+                                <p className="line-clamp-2 rounded bg-[#F7F6FA] px-2 py-1 font-mono text-[9px] text-[#2D2D30]/80">
+                                  {activeCand.prompt}
+                                </p>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="rounded-lg border border-dashed border-[#E1D9EC] bg-[#F7F6FA] px-3 py-3 text-center text-[11px] text-[#2D2D30]/60">
+                              No rendered {stemLabel} audio yet.
+                            </div>
+                          )}
+
+                          {activeCand && (
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E1D9EC] pt-2 text-[10px]">
+                              <div className="flex items-center gap-2">
+                                <label className="inline-flex cursor-pointer items-center gap-1.5 font-mono font-semibold text-[#1E1E1E]">
+                                  <input
+                                    type="checkbox"
+                                    checked={isActiveAccepted}
+                                    onChange={(e) => {
+                                      if (activeCand.dbId) {
+                                        void onTruthAction?.({
+                                          type: 'update_audio_shot',
+                                          id: activeCand.dbId,
+                                          status: e.target.checked ? 'approved' : 'rejected',
+                                        });
+                                      }
+                                    }}
+                                    className="h-3.5 w-3.5 rounded border-[#2D2D30]/30 accent-emerald-600"
+                                  />
+                                  <span>{isActiveAccepted ? 'Approved' : 'Rejected'}</span>
+                                </label>
+                                {activeCand.dbId && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void onTruthAction?.({
+                                        type: 'update_audio_shot',
+                                        id: activeCand.dbId!,
+                                        status: 'locked',
+                                      })
+                                    }
+                                    className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold transition ${
+                                      isActiveLocked
+                                        ? 'bg-[#2D2D30] text-[#FFD700]'
+                                        : 'border border-[#E1D9EC] bg-white text-[#2D2D30] hover:bg-[#E1D9EC]/50'
+                                    }`}
+                                    title="Lock this SFX/MX take"
+                                  >
+                                    {isActiveLocked ? '🔒 Locked' : 'Lock'}
+                                  </button>
+                                )}
+                              </div>
+
+                              {cands.length > 1 ? (
+                                <div className="flex flex-wrap gap-1">
+                                  {cands.map((cand, idx) => (
+                                    <button
+                                      key={cand.id}
+                                      type="button"
+                                      onClick={() =>
+                                        setActiveKfTakeIdx((prev) => ({
+                                          ...prev,
+                                          [takeKey]: idx,
+                                        }))
+                                      }
+                                      className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold transition ${
+                                        idx === activeIdx
+                                          ? 'bg-[#2D2D30] text-white'
+                                          : 'border border-[#E1D9EC] bg-white text-[#2D2D30]/75 hover:bg-[#E1D9EC]/40'
+                                      }`}
+                                    >
+                                      {cand.approvalStatus === 'locked' ? '🔒 ' : ''}
+                                      {cand.label || `T${idx + 1}`}
+                                    </button>
+                                  ))}
+                                </div>
+                              ) : (
+                                <span className="font-mono text-[9px] text-[#2D2D30]/60">
+                                  {activeCand.label || 'Take 1'}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
+
             <div className="overflow-x-auto rounded-xl border border-[#E1D9EC]">
               <table className="w-full text-left text-xs">
                 <thead className="bg-[#2D2D30] text-white">
