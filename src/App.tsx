@@ -387,10 +387,6 @@ export function App() {
                   ] as const
                 ).map((pill) => {
                   const isActiveTab = !presenterMode && activeTab === pill.key;
-                  const stageCr =
-                    outputs?.project === currentProject.name
-                      ? outputs.credits.stages[pill.creditKey]
-                      : currentProject.stageCredits?.[pill.creditKey] ?? 0;
                   return (
                     <button
                       key={pill.key}
@@ -404,15 +400,6 @@ export function App() {
                     >
                       {pill.done && <CheckCircle2 className="h-3 w-3" />}
                       <span>{pill.label}</span>
-                      <span
-                        className={`rounded-full px-1.5 py-0.2 font-mono text-[10px] ${
-                          pill.done
-                            ? 'bg-[#FFD700]/20 text-[#FFD700]'
-                            : 'bg-[#E1D9EC]/70 text-[#2D2D30]'
-                        }`}
-                      >
-                        {stageCr} cr
-                      </span>
                     </button>
                   );
                 })}
@@ -420,18 +407,6 @@ export function App() {
               <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#2D2D30]/60">
                 {(() => {
                   const isCurrent = outputs?.project === currentProject.name;
-                  const totalCr = isCurrent
-                    ? Object.values(outputs.credits.stages).reduce((a, b) => a + b, 0)
-                    : currentProject.totalCredits ?? 0;
-                  const wasteCr = isCurrent
-                    ? Object.values(outputs.credits.details || {}).reduce(
-                        (a, e) => a + (e.wastedCredits ?? e.unitCost * e.regens),
-                        0
-                      )
-                    : currentProject.wasteCredits ?? 0;
-                  const regens = isCurrent
-                    ? Object.values(outputs.credits.details || {}).reduce((a, e) => a + e.regens, 0)
-                    : currentProject.totalRegens ?? 0;
                   const openSigs = isCurrent
                     ? (outputs.truth?.pendingSignals || []).filter((s) => s.status === 'open').length
                     : currentProject.openSignalsCount ?? 0;
@@ -449,37 +424,6 @@ export function App() {
                       >
                         Truth: {openSigs} open signal{openSigs === 1 ? '' : 's'}
                       </button>
-                      {isCurrent && outputs.credits.byProvider && outputs.credits.byProvider.length > 0 ? (
-                        outputs.credits.byProvider
-                          .filter((p) => p.total > 0 || p.provider === 'google_flow')
-                          .map((p) => (
-                            <span
-                              key={p.provider}
-                              className={`rounded px-2 py-0.5 font-semibold ${
-                                p.provider === 'google_flow'
-                                  ? 'bg-[#2D2D30] text-[#FFD700]'
-                                  : 'border border-[#E1D9EC] bg-white text-[#2D2D30]'
-                              }`}
-                              title={`${p.label}: ${p.total} ${p.unit} (${p.count} gens)`}
-                            >
-                              {p.label}: {p.total} {p.unit}
-                            </span>
-                          ))
-                      ) : (
-                        <span className="rounded bg-[#2D2D30] px-2 py-0.5 font-semibold text-[#FFD700]">
-                          Flow: {totalCr} cr
-                        </span>
-                      )}
-                      <span
-                        className={`rounded px-2 py-0.5 font-semibold ${
-                          wasteCr > 0
-                            ? 'bg-amber-100 text-amber-900 border border-amber-300'
-                            : 'bg-emerald-100 text-emerald-800'
-                        }`}
-                        title="Credits spent on re-generations"
-                      >
-                        Waste: {wasteCr} cr ({regens} regen{regens === 1 ? '' : 's'})
-                      </span>
                     </>
                   );
                 })()}

@@ -608,6 +608,21 @@ function overlayDbSignals(
     });
   }
 
+  const providerMeta = (provider: string): { label: string; unit: string } => {
+    switch (provider) {
+      case 'google_flow':
+        return { label: 'Google Flow', unit: 'cr' };
+      case 'elevenlabs':
+        return { label: 'ElevenLabs', unit: 'cr' };
+      case 'fish_audio':
+        return { label: 'Fish Audio', unit: 'cr' };
+      case 'human_mic':
+        return { label: 'Human Mic', unit: 'takes' };
+      default:
+        return { label: provider.replace(/_/g, ' '), unit: 'cr' };
+    }
+  };
+
   // Hydrate credits from movie_memory.db's credits_summary when available (sole source of truth)
   if (credits && res.credits_summary) {
     const cs = res.credits_summary;
@@ -622,6 +637,23 @@ function overlayDbSignals(
     }
     credits.generations = { ...(cs.generations || {}) };
     credits.details = { ...(cs.details || {}) };
+    if (cs.by_provider) {
+      credits.byProvider = cs.by_provider.map((p) => {
+        const meta = providerMeta(p.provider);
+        return {
+          provider: p.provider,
+          label: meta.label,
+          unit: meta.unit,
+          total: p.total,
+          effective: p.effective,
+          wasted: p.wasted,
+          regens: p.regens,
+          count: p.count,
+          models: p.models || [],
+          shots: p.shots || [],
+        };
+      });
+    }
   } else if (credits) {
     const mergeStage = (
       rows: Array<{ key: string; credits?: number; model?: string }>,
@@ -698,21 +730,6 @@ function overlayDbSignals(
         return 'google_flow';
       }
       return 'google_flow';
-    };
-
-    const providerMeta = (provider: string): { label: string; unit: string } => {
-      switch (provider) {
-        case 'google_flow':
-          return { label: 'Google Flow', unit: 'cr' };
-        case 'elevenlabs':
-          return { label: 'ElevenLabs', unit: 'cr' };
-        case 'fish_audio':
-          return { label: 'Fish Audio', unit: 'cr' };
-        case 'human_mic':
-          return { label: 'Human Mic', unit: 'takes' };
-        default:
-          return { label: provider.replace(/_/g, ' '), unit: 'cr' };
-      }
     };
 
     type ProviderAcc = {
