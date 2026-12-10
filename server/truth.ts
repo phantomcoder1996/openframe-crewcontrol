@@ -352,6 +352,14 @@ function overlayDbSignals(
     image_shots?: Array<{ id: number; shot_id: string; frame_role: string; take_number: number; model?: string; prompt?: string; provider_prompt?: string; image_path?: string; provider_handle?: string; credits?: number; approval_status?: string; review_note?: string; created_at?: string }>;
     video_shots?: Array<{ id: number; shot_id: string; take_number: number; model?: string; prompt?: string; provider_prompt?: string; video_path?: string; provider_handle?: string; credits?: number; approval_status?: string; review_note?: string; created_at?: string }>;
     audio_shots?: Array<{ id: number; shot_id: string; stem_type?: string; language?: string; take_number: number; model?: string; prompt?: string; audio_path?: string; has_audio?: number | boolean; provider_handle?: string; credits?: number; approval_status?: string; review_note?: string; created_at?: string }>;
+    credits_summary?: {
+      total?: number;
+      wasted?: number;
+      regens?: number;
+      stages?: Record<StageCreditKey, number>;
+      generations?: Record<string, number>;
+      details?: Record<string, { unitCost: number; regens: number; totalCredits?: number; wastedCredits?: number; model?: string }>;
+    };
     signals?: Array<{
       id: number;
       scene_id?: string;
@@ -573,8 +581,21 @@ function overlayDbSignals(
     });
   }
 
-  // Merge actual provider-deducted credits recorded in movie_memory.db into credits summary
-  if (credits) {
+  // Hydrate credits from movie_memory.db's credits_summary when available (sole source of truth)
+  if (credits && res.credits_summary) {
+    const cs = res.credits_summary;
+    if (cs.stages) {
+      credits.stages = {
+        stage1Script: Number(cs.stages.stage1Script) || 0,
+        stage2Plates: Number(cs.stages.stage2Plates) || 0,
+        stage3Keyframes: Number(cs.stages.stage3Keyframes) || 0,
+        stage4Video: Number(cs.stages.stage4Video) || 0,
+        stage5Audio: Number(cs.stages.stage5Audio) || 0,
+      };
+    }
+    credits.generations = { ...(cs.generations || {}) };
+    credits.details = { ...(cs.details || {}) };
+  } else if (credits) {
     const mergeStage = (
       rows: Array<{ key: string; credits?: number; model?: string }>,
       stageKey: StageCreditKey,
@@ -731,7 +752,11 @@ function overlayDbSignals(
 }
 
 function syncTruthWithCreditsAndMirror(workdir: string, projectDir: string, truth: ProjectTruth): void {
-  // 1. Two-way sync extra candidate takes into credits.json
+  // movie_memory.db is the sole source of truth; skip legacy credits.json writes when DB exists
+  if (fs.existsSync(path.join(projectDir, 'movie_memory.db'))) {
+    return;
+  }
+  // 1. Two-way sync extra candidate takes into credits.json (legacy projects without movie_memory.db)
   const videoMdPath = path.join(projectDir, 'prompts', '04_cinematographer_video_prompts.md');
   const videoMd = fs.existsSync(videoMdPath) ? fs.readFileSync(videoMdPath, 'utf-8') : '';
   const credits = loadProjectCredits(projectDir, videoMd);

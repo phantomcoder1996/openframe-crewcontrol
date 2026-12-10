@@ -425,7 +425,7 @@ export function App() {
                     : currentProject.totalCredits ?? 0;
                   const wasteCr = isCurrent
                     ? Object.values(outputs.credits.details || {}).reduce(
-                        (a, e) => a + e.unitCost * e.regens,
+                        (a, e) => a + (e.wastedCredits ?? e.unitCost * e.regens),
                         0
                       )
                     : currentProject.wasteCredits ?? 0;

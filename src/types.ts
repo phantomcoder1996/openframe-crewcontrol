@@ -148,6 +148,8 @@ export type StageCreditKey =
 export interface GenerationCostEntry {
   unitCost: number;
   regens: number;
+  totalCredits?: number;
+  wastedCredits?: number;
   model?: string;
 }
 

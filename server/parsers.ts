@@ -538,7 +538,8 @@ export function discoverProjects(workdir: string): ProjectSummary[] {
     let wasteCredits = 0;
     let totalRegens = 0;
     for (const entry of Object.values(credits.details || {})) {
-      wasteCredits += entry.unitCost * entry.regens;
+      if (entry.model === 'human_mic') continue;
+      wasteCredits += entry.wastedCredits ?? entry.unitCost * entry.regens;
       totalRegens += entry.regens;
     }
 
