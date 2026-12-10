@@ -317,7 +317,11 @@ function mapTruthItemToDbTarget(itemId: string, item?: TruthItem): { table: stri
   const sid = item?.shotId || itemId.match(/(SCENE_\d+_SHOT_\d+)/)?.[1];
   const sceneId = sid ? sid.split('_').slice(0, 2).join('_') : '';
   if (itemId.startsWith('asset:') || itemId.startsWith('prop:') || item?.category === 'asset' || item?.category === 'prop') {
-    return { table: 'asset', targetId: item?.title || itemId.replace(/^(asset|prop):/, ''), shotId: sid, sceneId };
+    const candidateTarget =
+      item?.approvedFlowHandle?.startsWith('@')
+        ? item.approvedFlowHandle
+        : item?.approvedUri || item?.title || itemId.replace(/^(asset|prop|plate):/, '');
+    return { table: 'asset', targetId: candidateTarget, shotId: sid, sceneId };
   }
   if (item) {
     const activeId =

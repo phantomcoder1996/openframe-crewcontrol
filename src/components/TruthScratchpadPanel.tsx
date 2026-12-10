@@ -175,6 +175,26 @@ export const RegenSignalModal: React.FC<RegenSignalModalProps> = ({
           className="mt-3 w-full rounded-lg border border-[#E1D9EC] bg-[#F7F6FA] p-2.5 text-xs text-[#1E1E1E] focus:border-[#2D2D30] focus:outline-none"
           autoFocus
         />
+        <div className="mt-3 rounded-lg border border-[#E1D9EC] bg-[#F7F6FA] p-2.5 text-[11px]">
+          <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#2D2D30]/70">
+            Request Preview (Sent to Agent)
+          </div>
+          <div className="mt-1 space-y-0.5 font-mono text-[11px] text-[#1E1E1E]">
+            <div>
+              <span className="text-[#2D2D30]/60">Target:</span> {targetLabel}
+            </div>
+            <div>
+              <span className="text-[#2D2D30]/60">Action:</span> REGENERATE
+            </div>
+            <div className="break-words">
+              <span className="text-[#2D2D30]/60">Instruction:</span>{' '}
+              {instruction.trim() || `Regenerate ${targetLabel}`}
+            </div>
+          </div>
+          <div className="mt-1.5 text-[10px] text-[#2D2D30]/65">
+            Any downstream dependents will be shown for your approval before cascading.
+          </div>
+        </div>
         <div className="mt-4 flex items-center justify-end gap-2">
           <button
             type="button"
