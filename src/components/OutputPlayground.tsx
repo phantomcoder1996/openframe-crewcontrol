@@ -741,6 +741,7 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
   const [docRenderMode, setDocRenderMode] = useState<'rendered' | 'raw'>('rendered');
   const [ledgerMediaFilter, setLedgerMediaFilter] = useState<'all' | 'Image' | 'Video' | 'Audio' | 'Script'>('all');
   const [selectedProvider, setSelectedProvider] = useState<string>('all');
+  const [soundstageSection, setSoundstageSection] = useState<'all' | 'voices' | 'sfx'>('all');
   const [ledgerOpen, setLedgerOpen] = useState(false);
   const [videoVariantMode, setVideoVariantMode] = useState<Record<string, 'omni' | 'veo'>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -881,7 +882,12 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
       key: 'soundstage',
       label: 'Stage 5 Soundstage',
       icon: <Music className="h-4 w-4" />,
-      badge: outputs.soundstage.cues.length,
+      badge: (() => {
+        const truthSoundCount = Object.values(outputs.truth?.items || {}).filter(
+          (it) => (it.category === 'audio' || it.id.startsWith('sfx:')) && it.candidates.some((c) => c.hasAudio !== false && Boolean(c.mediaUrl))
+        ).length;
+        return Math.max(truthSoundCount, outputs.soundstage.audioFiles.length, outputs.soundstage.cues.length);
+      })(),
     },
     {
       key: 'costs',
@@ -2300,17 +2306,48 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                   ...Array.from(truthAudioMap.keys()),
                 ])
               ).filter(Boolean);
-
-              if (shotIds.length === 0 && outputs.soundstage.audioFiles.length === 0) {
-                return (
-                  <div className="rounded-xl border border-dashed border-[#E1D9EC] bg-[#F7F6FA] p-4 text-center text-xs text-[#2D2D30]/65">
-                    No shots or audio stems found yet.
-                  </div>
-                );
-              }
+              const sfxCount = Object.values(outputs.truth?.items || {}).filter((it) => it.id.startsWith('sfx:')).length;
 
               return (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E1D9EC] bg-white px-3 py-2">
+                    <div className="flex flex-wrap gap-1.5">
+                      {(
+                        [
+                          { id: 'all', label: `All Stems (${shotIds.length + sfxCount})` },
+                          { id: 'voices', label: `Voice Recordings • DX (${shotIds.length})` },
+                          { id: 'sfx', label: `Sound Effects & Music • SFX / MX (${sfxCount})` },
+                        ] as const
+                      ).map((tab) => (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setSoundstageSection(tab.id)}
+                          className={`rounded-lg px-3 py-1.5 font-mono text-[11px] font-semibold transition ${
+                            soundstageSection === tab.id
+                              ? 'bg-[#2D2D30] text-[#FFD700] shadow-sm'
+                              : 'border border-[#E1D9EC] bg-[#F7F6FA] text-[#2D2D30] hover:bg-[#E1D9EC]/40'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {soundstageSection !== 'sfx' && (
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between border-b border-[#E1D9EC] pb-1.5">
+                        <h4 className="font-mono text-xs font-bold uppercase tracking-wider text-[#2D2D30]">
+                          Voice Recordings &amp; Dialogue (DX) — {shotIds.length} Shots
+                        </h4>
+                      </div>
+                      {shotIds.length === 0 && outputs.soundstage.audioFiles.length === 0 ? (
+                        <div className="rounded-xl border border-dashed border-[#E1D9EC] bg-[#F7F6FA] p-4 text-center text-xs text-[#2D2D30]/65">
+                          No voice recordings found yet.
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   {shotIds.map((shotId) => {
                     const audItem = truthAudioMap.get(shotId);
                     const allCands = audItem?.candidates || [];
@@ -2586,26 +2623,27 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                       </div>
                     );
                   })}
-                </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </>
               );
             })()}
 
-            {/* Sound Effects & Music Stems (SFX / MX / AMB from movie_memory.db) */}
-            {(() => {
+            {/* Sound Effects & Music Stems (SFX / MX / AMB) */}
+            {soundstageSection !== 'voices' && (() => {
               const sfxItems = Object.values(outputs.truth?.items || {})
                 .filter((it) => it.id.startsWith('sfx:'))
                 .sort((a, b) => a.id.localeCompare(b.id));
               if (sfxItems.length === 0) return null;
 
               return (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
+                <div className={`space-y-3 ${soundstageSection === 'all' ? 'border-t-2 border-[#E1D9EC] pt-4' : ''}`}>
+                  <div className="flex items-center justify-between border-b border-[#E1D9EC] pb-1.5">
                     <h4 className="font-mono text-xs font-bold uppercase tracking-wider text-[#2D2D30]">
                       Sound Effects &amp; Music (SFX / MX) — {sfxItems.length} Cues
                     </h4>
-                    <span className="font-mono text-[10px] text-[#2D2D30]/60">
-                      Loaded from movie_memory.db
-                    </span>
                   </div>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                     {sfxItems.map((sfxItem) => {
