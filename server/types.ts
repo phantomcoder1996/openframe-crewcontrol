@@ -164,6 +164,17 @@ export interface ProviderModelBreakdown {
   total: number;
 }
 
+export interface ProviderShotBreakdown {
+  genKey: string;
+  mediaType: 'Image' | 'Video' | 'Audio';
+  model: string;
+  count: number;
+  regens: number;
+  effective: number;
+  wasted: number;
+  total: number;
+}
+
 export interface ProviderCreditSummary {
   provider: string;
   label: string;
@@ -174,6 +185,7 @@ export interface ProviderCreditSummary {
   regens?: number;
   count: number;
   models: ProviderModelBreakdown[];
+  shots?: ProviderShotBreakdown[];
 }
 
 export interface ProjectCredits {

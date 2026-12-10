@@ -2876,37 +2876,19 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
         {activeTab === 'costs' && outputs.credits && (() => {
           const details = outputs.credits.details || {};
           const providersList = outputs.credits.byProvider || [];
-          const activeProviders =
-            selectedProvider === 'all'
-              ? providersList
-              : providersList.filter((p) => p.provider === selectedProvider);
+          const activeProv =
+            providersList.find((p) => p.provider === selectedProvider) ||
+            providersList[0] ||
+            null;
 
-          const hasProviderRollups = providersList.length > 0;
-          const allProvidersTotal = hasProviderRollups
-            ? providersList.reduce((a, p) => a + p.total, 0)
-            : Object.values(outputs.credits.stages).reduce((a, b) => a + b, 0);
-
-          let totalCost = 0;
-          let totalWaste = 0;
-          let totalRegens = 0;
-          let effectiveCost = 0;
-          if (hasProviderRollups) {
-            for (const p of activeProviders) {
-              totalCost += p.total;
-              totalWaste += p.wasted ?? 0;
-              totalRegens += p.regens ?? 0;
-              effectiveCost += p.effective ?? Math.max(0, p.total - (p.wasted ?? 0));
-            }
-          } else {
-            for (const entry of Object.values(details)) {
-              const eWaste = entry.wastedCredits ?? entry.unitCost * entry.regens;
-              const eTotal = entry.totalCredits ?? entry.unitCost * (1 + entry.regens);
-              totalWaste += eWaste;
-              totalRegens += entry.regens;
-              totalCost += eTotal;
-            }
-            effectiveCost = Math.max(0, totalCost - totalWaste);
-          }
+          const activeUnit = activeProv?.unit || 'cr';
+          const activeLabel = activeProv?.label || 'Provider';
+          const totalCost = activeProv ? activeProv.total : 0;
+          const totalWaste = activeProv ? (activeProv.wasted ?? 0) : 0;
+          const totalRegens = activeProv ? (activeProv.regens ?? 0) : 0;
+          const effectiveCost = activeProv
+            ? (activeProv.effective ?? Math.max(0, totalCost - totalWaste))
+            : 0;
           const efficiency = totalCost > 0 ? Math.round((effectiveCost / totalCost) * 100) : 100;
 
           const mediaTypeForKey = (k: string): 'Image' | 'Video' | 'Audio' | 'Script' => {
@@ -2916,51 +2898,75 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
             return 'Video';
           };
 
-          const providerLabelMap = new Map<string, string>(
-            providersList.map((p) => [p.provider, p.label])
-          );
-          const providerLabelFor = (prov?: string): string => {
-            if (!prov) return 'Google Flow';
-            return providerLabelMap.get(prov) || prov.replace(/_/g, ' ');
-          };
+          const modelRows = (activeProv?.models || []).map((m) => ({
+            mediaType: m.mediaType,
+            model: m.model,
+            count: m.count,
+            regens: m.regens ?? 0,
+            waste: m.wasted ?? 0,
+            total: m.total,
+          }));
 
-          const providerModelRows = activeProviders.flatMap((p) =>
-            (p.models || []).map((m) => ({
-              provider: p.provider,
-              providerLabel: p.label,
-              unit: p.unit,
-              mediaType: m.mediaType,
-              model: m.model,
-              count: m.count,
-              regens: m.regens ?? 0,
-              waste: m.wasted ?? 0,
-              total: m.total,
-            }))
-          );
-
-          const ledgerEntries = Object.entries(details)
-            .filter(([k, entry]) => {
-              if (ledgerMediaFilter !== 'all' && mediaTypeForKey(k) !== ledgerMediaFilter) return false;
-              if (selectedProvider !== 'all' && (entry.provider || 'google_flow') !== selectedProvider) return false;
-              return true;
-            })
-            .sort(([a], [b]) => mediaTypeForKey(a).localeCompare(mediaTypeForKey(b)) || a.localeCompare(b));
-
-          const activeProviderLabel =
-            selectedProvider === 'all'
-              ? 'All Providers'
-              : providerLabelFor(selectedProvider);
+          const shotRows = (
+            activeProv?.shots && activeProv.shots.length > 0
+              ? activeProv.shots
+              : Object.entries(details).map(([genKey, entry]) => ({
+                  genKey,
+                  mediaType: mediaTypeForKey(genKey),
+                  model: entry.model || inferDefaultModelForKey(genKey),
+                  count: 1 + entry.regens,
+                  regens: entry.regens,
+                  effective: entry.unitCost,
+                  wasted: entry.wastedCredits ?? entry.unitCost * entry.regens,
+                  total: entry.totalCredits ?? entry.unitCost * (1 + entry.regens),
+                }))
+          ).filter((s) => ledgerMediaFilter === 'all' || s.mediaType === ledgerMediaFilter);
 
           return (
             <div className="space-y-6">
-              {/* Summary KPIs */}
+              {/* Provider Selector (DB is single source of truth; never sum incompatible provider credits) */}
+              {providersList.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E1D9EC] bg-[#F7F6FA] px-4 py-3">
+                  <div className="text-xs font-semibold text-[#1E1E1E]">
+                    Provider <span className="font-normal text-[#2D2D30]/60">(from movie_memory.db)</span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {providersList.map((prov) => {
+                      const isSelected = activeProv?.provider === prov.provider;
+                      return (
+                        <button
+                          key={prov.provider}
+                          type="button"
+                          onClick={() => setSelectedProvider(prov.provider)}
+                          className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                            isSelected
+                              ? 'border-[#1E1E1E] bg-[#2D2D30] text-white shadow-sm'
+                              : 'border-[#E1D9EC] bg-white text-[#2D2D30] hover:bg-[#E1D9EC]/40'
+                          }`}
+                        >
+                          <span>{prov.label}</span>
+                          <span
+                            className={`font-mono text-[11px] ${
+                              isSelected ? 'text-[#FFD700]' : 'text-[#2D2D30]/70'
+                            }`}
+                          >
+                            {prov.total} {prov.unit}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Summary KPIs for Selected Provider */}
               <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
                 <div className="rounded-xl border border-[#E1D9EC] bg-[#2D2D30] p-4 text-white">
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-white/70">
-                    Total Credits ({activeProviderLabel})
+                    {activeLabel} Credits
                   </div>
                   <div className="mt-1 font-mono text-2xl font-bold text-[#FFD700]">
-                    {totalCost} cr
+                    {totalCost} {activeUnit}
                   </div>
                 </div>
                 <div className="rounded-xl border border-[#E1D9EC] bg-[#F7F6FA] p-4">
@@ -2968,7 +2974,7 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                     Effective (1st-Try)
                   </div>
                   <div className="mt-1 font-mono text-2xl font-bold text-[#1E1E1E]">
-                    {effectiveCost} cr
+                    {effectiveCost} {activeUnit}
                   </div>
                 </div>
                 <div
@@ -2986,7 +2992,7 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                       totalWaste > 0 ? 'text-amber-900' : 'text-emerald-800'
                     }`}
                   >
-                    {totalWaste} cr
+                    {totalWaste} {activeUnit}
                   </div>
                 </div>
                 <div className="rounded-xl border border-[#E1D9EC] bg-[#F7F6FA] p-4">
@@ -2999,87 +3005,14 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                 </div>
               </div>
 
-              {/* Breakdown by Provider (Click row to filter models & shots) */}
-              {providersList.length > 0 && (
-                <div className="overflow-hidden rounded-xl border border-[#E1D9EC]">
-                  <div className="flex items-center justify-between border-b border-[#E1D9EC] bg-[#F7F6FA] px-4 py-2.5">
-                    <span className="text-xs font-semibold text-[#1E1E1E]">
-                      Cost Breakdown by Provider (from movie_memory.db — click a provider to filter)
-                    </span>
-                    {selectedProvider !== 'all' && (
-                      <button
-                        type="button"
-                        onClick={() => setSelectedProvider('all')}
-                        className="rounded border border-[#E1D9EC] bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-[#2D2D30] hover:bg-[#E1D9EC]/40"
-                      >
-                        Show All Providers
-                      </button>
-                    )}
-                  </div>
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-[#2D2D30] text-white">
-                      <tr>
-                        <th className="px-3 py-2">Provider</th>
-                        <th className="px-3 py-2 font-mono text-right">Gens</th>
-                        <th className="px-3 py-2 font-mono text-right">Regens</th>
-                        <th className="px-3 py-2 font-mono text-right">1st-Try</th>
-                        <th className="px-3 py-2 font-mono text-right">Waste</th>
-                        <th className="px-3 py-2 font-mono text-right">Total</th>
-                        <th className="px-3 py-2 font-mono text-right">Share</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#E1D9EC] bg-white">
-                      {providersList.map((prov) => {
-                        const pEff = prov.effective ?? Math.max(0, prov.total - (prov.wasted ?? 0));
-                        const pWaste = prov.wasted ?? 0;
-                        const pShare = allProvidersTotal > 0 ? Math.round((prov.total / allProvidersTotal) * 100) : 0;
-                        const isSelected = selectedProvider === prov.provider;
-                        return (
-                          <tr
-                            key={prov.provider}
-                            onClick={() =>
-                              setSelectedProvider((cur) => (cur === prov.provider ? 'all' : prov.provider))
-                            }
-                            className={`cursor-pointer transition ${
-                              isSelected ? 'bg-[#E1D9EC]/50' : 'hover:bg-[#F7F6FA]'
-                            }`}
-                          >
-                            <td className="px-3 py-2 font-semibold text-[#1E1E1E]">
-                              {prov.label}
-                            </td>
-                            <td className="px-3 py-2 font-mono text-right">{prov.count}</td>
-                            <td className="px-3 py-2 font-mono text-right">{prov.regens ?? 0}</td>
-                            <td className="px-3 py-2 font-mono text-right">{pEff} {prov.unit}</td>
-                            <td
-                              className={`px-3 py-2 font-mono text-right font-semibold ${
-                                pWaste > 0 ? 'text-amber-700' : 'text-[#2D2D30]/50'
-                              }`}
-                            >
-                              {pWaste} {prov.unit}
-                            </td>
-                            <td className="px-3 py-2 font-mono text-right font-bold text-[#1E1E1E]">
-                              {prov.total} {prov.unit}
-                            </td>
-                            <td className="px-3 py-2 font-mono text-right text-[#2D2D30]/70">
-                              {pShare}%
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-
-              {/* Breakdown by Provider & Model */}
+              {/* Breakdown by Model (for Selected Provider) */}
               <div className="overflow-hidden rounded-xl border border-[#E1D9EC]">
                 <div className="border-b border-[#E1D9EC] bg-[#F7F6FA] px-4 py-2.5 text-xs font-semibold text-[#1E1E1E]">
-                  Cost Breakdown by Provider &amp; Model ({activeProviderLabel})
+                  {activeLabel} — Breakdown by Model
                 </div>
                 <table className="w-full text-left text-xs">
                   <thead className="bg-[#2D2D30] text-white">
                     <tr>
-                      <th className="px-3 py-2">Provider</th>
                       <th className="px-3 py-2">Media</th>
                       <th className="px-3 py-2">Model</th>
                       <th className="px-3 py-2 font-mono text-right">Gens</th>
@@ -3090,20 +3023,17 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E1D9EC] bg-white">
-                    {providerModelRows.length === 0 ? (
+                    {modelRows.length === 0 ? (
                       <tr>
-                        <td colSpan={8} className="px-3 py-4 text-center text-[#2D2D30]/60">
-                          No model generations recorded yet.
+                        <td colSpan={7} className="px-3 py-4 text-center text-[#2D2D30]/60">
+                          No model generations recorded for {activeLabel}.
                         </td>
                       </tr>
                     ) : (
-                      providerModelRows.map((row) => {
+                      modelRows.map((row) => {
                         const share = totalCost > 0 ? Math.round((row.total / totalCost) * 100) : 0;
                         return (
-                          <tr key={`${row.provider}_${row.mediaType}_${row.model}`} className="hover:bg-[#F7F6FA]">
-                            <td className="px-3 py-2 font-semibold text-[#1E1E1E]">
-                              {row.providerLabel}
-                            </td>
+                          <tr key={`${row.mediaType}_${row.model}`} className="hover:bg-[#F7F6FA]">
                             <td className="px-3 py-2">
                               <span className="rounded bg-[#E1D9EC]/60 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#1E1E1E]">
                                 {row.mediaType}
@@ -3119,10 +3049,10 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                                 row.waste > 0 ? 'text-amber-700' : 'text-[#2D2D30]/50'
                               }`}
                             >
-                              {row.waste} {row.unit}
+                              {row.waste} {activeUnit}
                             </td>
                             <td className="px-3 py-2 font-mono text-right font-bold text-[#1E1E1E]">
-                              {row.total} {row.unit}
+                              {row.total} {activeUnit}
                             </td>
                             <td className="px-3 py-2 font-mono text-right text-[#2D2D30]/70">
                               {share}%
@@ -3135,7 +3065,7 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                 </table>
               </div>
 
-              {/* Per-Generation Read-Only Ledger (Collapsible Dropdown + Provider & Media Type Filter) */}
+              {/* Per-Shot Credit Ledger (for Selected Provider) */}
               <div className="overflow-hidden rounded-xl border border-[#E1D9EC]">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E1D9EC] bg-[#F7F6FA] px-4 py-2.5">
                   <button
@@ -3144,48 +3074,29 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                     className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1E1E1E]"
                   >
                     {ledgerOpen ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-                    <span>Per-Shot Credit Ledger ({ledgerEntries.length} items — Read-Only)</span>
+                    <span>{activeLabel} — Per-Shot Credit Ledger ({shotRows.length} items — Read-Only)</span>
                   </button>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <select
-                      value={selectedProvider}
-                      onChange={(e) => {
-                        setSelectedProvider(e.target.value);
-                        setLedgerOpen(true);
-                      }}
-                      className="rounded-lg border border-[#E1D9EC] bg-white px-2.5 py-1 font-mono text-[11px] font-semibold text-[#2D2D30]"
-                      aria-label="Filter credit ledger by provider"
-                    >
-                      <option value="all">All Providers</option>
-                      {providersList.map((p) => (
-                        <option key={p.provider} value={p.provider}>
-                          {p.label}
-                        </option>
-                      ))}
-                    </select>
-                    <select
-                      value={ledgerMediaFilter}
-                      onChange={(e) => {
-                        setLedgerMediaFilter(e.target.value as typeof ledgerMediaFilter);
-                        setLedgerOpen(true);
-                      }}
-                      className="rounded-lg border border-[#E1D9EC] bg-white px-2.5 py-1 font-mono text-[11px] font-semibold text-[#2D2D30]"
-                      aria-label="Filter credit ledger by media type"
-                    >
-                      <option value="all">All Media Types</option>
-                      <option value="Image">Image</option>
-                      <option value="Video">Video</option>
-                      <option value="Audio">Audio</option>
-                      <option value="Script">Script</option>
-                    </select>
-                  </div>
+                  <select
+                    value={ledgerMediaFilter}
+                    onChange={(e) => {
+                      setLedgerMediaFilter(e.target.value as typeof ledgerMediaFilter);
+                      setLedgerOpen(true);
+                    }}
+                    className="rounded-lg border border-[#E1D9EC] bg-white px-2.5 py-1 font-mono text-[11px] font-semibold text-[#2D2D30]"
+                    aria-label="Filter credit ledger by media type"
+                  >
+                    <option value="all">All Media Types</option>
+                    <option value="Image">Image</option>
+                    <option value="Video">Video</option>
+                    <option value="Audio">Audio</option>
+                    <option value="Script">Script</option>
+                  </select>
                 </div>
                 {ledgerOpen && (
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs">
                       <thead className="bg-[#2D2D30] text-white">
                         <tr>
-                          <th className="px-3 py-2">Provider</th>
                           <th className="px-3 py-2">Media</th>
                           <th className="px-3 py-2 font-mono">Generation ID</th>
                           <th className="px-3 py-2 font-mono">Model</th>
@@ -3196,42 +3107,33 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#E1D9EC] bg-white">
-                        {ledgerEntries.map(([genKey, entry]) => {
-                          const mType = mediaTypeForKey(genKey);
-                          const mName = entry.model || inferDefaultModelForKey(genKey);
-                          const waste = entry.wastedCredits ?? entry.unitCost * entry.regens;
-                          const total = entry.totalCredits ?? entry.unitCost * (1 + entry.regens);
-                          return (
-                            <tr key={genKey} className="hover:bg-[#F7F6FA]">
-                              <td className="px-3 py-2 font-semibold text-[#1E1E1E]">
-                                {providerLabelFor(entry.provider)}
-                              </td>
-                              <td className="px-3 py-2">
-                                <span className="rounded bg-[#E1D9EC]/60 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#1E1E1E]">
-                                  {mType}
-                                </span>
-                              </td>
-                              <td className="px-3 py-2 font-mono font-semibold text-[#1E1E1E]">
-                                {genKey}
-                              </td>
-                              <td className="px-3 py-2 font-mono text-[11px] text-[#2D2D30]/80">
-                                {mName}
-                              </td>
-                              <td className="px-3 py-2 font-mono text-right">{entry.regens}</td>
-                              <td className="px-3 py-2 font-mono text-right">{entry.unitCost} cr</td>
-                              <td
-                                className={`px-3 py-2 font-mono text-right font-semibold ${
-                                  waste > 0 ? 'text-amber-700' : 'text-[#2D2D30]/50'
-                                }`}
-                              >
-                                {waste} cr
-                              </td>
-                              <td className="px-3 py-2 font-mono text-right font-bold text-[#1E1E1E]">
-                                {total} cr
-                              </td>
-                            </tr>
-                          );
-                        })}
+                        {shotRows.map((row) => (
+                          <tr key={row.genKey} className="hover:bg-[#F7F6FA]">
+                            <td className="px-3 py-2">
+                              <span className="rounded bg-[#E1D9EC]/60 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#1E1E1E]">
+                                {row.mediaType}
+                              </span>
+                            </td>
+                            <td className="px-3 py-2 font-mono font-semibold text-[#1E1E1E]">
+                              {row.genKey}
+                            </td>
+                            <td className="px-3 py-2 font-mono text-[11px] text-[#2D2D30]/80">
+                              {row.model}
+                            </td>
+                            <td className="px-3 py-2 font-mono text-right">{row.regens}</td>
+                            <td className="px-3 py-2 font-mono text-right">{row.effective} {activeUnit}</td>
+                            <td
+                              className={`px-3 py-2 font-mono text-right font-semibold ${
+                                row.wasted > 0 ? 'text-amber-700' : 'text-[#2D2D30]/50'
+                              }`}
+                            >
+                              {row.wasted} {activeUnit}
+                            </td>
+                            <td className="px-3 py-2 font-mono text-right font-bold text-[#1E1E1E]">
+                              {row.total} {activeUnit}
+                            </td>
+                          </tr>
+                        ))}
                       </tbody>
                     </table>
                   </div>

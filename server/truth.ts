@@ -375,6 +375,16 @@ function overlayDbSignals(
           wasted?: number;
           total: number;
         }>;
+        shots?: Array<{
+          genKey: string;
+          mediaType: 'Image' | 'Video' | 'Audio';
+          model: string;
+          count: number;
+          regens: number;
+          effective: number;
+          wasted: number;
+          total: number;
+        }>;
       }>;
     };
     signals?: Array<{
@@ -758,6 +768,7 @@ function overlayDbSignals(
           regens: p.regens,
           count: p.count,
           models: p.models || [],
+          shots: p.shots || [],
         };
       });
     } else {
