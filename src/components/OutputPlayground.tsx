@@ -2928,7 +2928,7 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
               {providersList.length > 0 && (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E1D9EC] bg-[#F7F6FA] px-4 py-3">
                   <div className="text-xs font-semibold text-[#1E1E1E]">
-                    Provider <span className="font-normal text-[#2D2D30]/60">(from movie_memory.db)</span>
+                    Provider
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {providersList.map((prov) => {
