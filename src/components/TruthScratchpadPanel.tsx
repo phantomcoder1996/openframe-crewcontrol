@@ -399,7 +399,7 @@ export const TruthScratchpadPanel: React.FC<TruthScratchpadPanelProps> = ({
 
   useEffect(() => {
     void fetchSignals();
-  }, [fetchSignals, truth.pendingSignals.length]);
+  }, [fetchSignals, truth.version, truth.pendingSignals.length]);
 
   const handleDelete = async (id: number) => {
     setDeletingId(id);
@@ -484,9 +484,25 @@ export const TruthScratchpadPanel: React.FC<TruthScratchpadPanelProps> = ({
                   </span>
                 </div>
 
-                {sig.instruction && (
-                  <p className="text-xs text-[#1E1E1E]">{sig.instruction}</p>
-                )}
+                <div className="rounded-lg border border-[#E1D9EC] bg-[#F7F6FA] p-2.5 text-[11px]">
+                  <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#2D2D30]/70">
+                    Request Sent to Agent
+                  </div>
+                  <div className="mt-1 space-y-0.5 text-xs text-[#1E1E1E]">
+                    <div>
+                      <span className="font-mono text-[11px] text-[#2D2D30]/60">Target:</span>{' '}
+                      <span className="font-mono font-semibold">{sig.target_table}: {sig.target_id}</span>
+                    </div>
+                    <div>
+                      <span className="font-mono text-[11px] text-[#2D2D30]/60">Action:</span>{' '}
+                      <span className="font-mono font-semibold uppercase">{sig.signal_type}</span>
+                    </div>
+                    <div className="break-words">
+                      <span className="font-mono text-[11px] text-[#2D2D30]/60">Instruction:</span>{' '}
+                      {sig.instruction || `Regenerate ${sig.target_id}`}
+                    </div>
+                  </div>
+                </div>
 
                 {sig.dependents && sig.dependents.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1 pt-0.5">
