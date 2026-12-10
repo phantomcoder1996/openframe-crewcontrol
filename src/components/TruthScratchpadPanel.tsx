@@ -165,8 +165,7 @@ export const RegenSignalModal: React.FC<RegenSignalModalProps> = ({
           </button>
         </div>
         <p className="mt-1.5 text-[11px] text-[#2D2D30]/75">
-          Optionally add instructions for the agent. This signal will be saved to{' '}
-          <code>movie_memory.db</code> (<code>signals</code> table) and cleared once executed.
+          Optionally add instructions for the agent. This request will be queued for the next run and cleared once executed.
         </p>
         <textarea
           rows={3}
@@ -256,7 +255,7 @@ export const TruthInlineControl: React.FC<TruthInlineControlProps> = ({
             })
           }
           className="rounded bg-emerald-600 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-white hover:bg-emerald-700"
-          title="Approve current take in STUDIO_TRUTH.json"
+          title="Approve current take"
         >
           ✓ Approve
         </button>
@@ -273,7 +272,7 @@ export const TruthInlineControl: React.FC<TruthInlineControlProps> = ({
             })
           }
           className="rounded border border-[#E1D9EC] bg-white px-1.5 py-0.5 font-mono text-[9px] font-semibold text-[#2D2D30] hover:bg-[#F7F6FA]"
-          title="Lock item in STUDIO_TRUTH.json so agents never overwrite it"
+          title="Lock item so agents never overwrite it"
         >
           🔒
         </button>
@@ -294,7 +293,7 @@ export const TruthInlineControl: React.FC<TruthInlineControlProps> = ({
               });
             }}
             className="rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-rose-800 hover:bg-rose-100"
-            title="Reject in movie_memory.db (with optional reason)"
+            title="Reject take (with optional reason)"
           >
             ✗ Reject
           </button>
@@ -302,7 +301,7 @@ export const TruthInlineControl: React.FC<TruthInlineControlProps> = ({
             type="button"
             onClick={() => setRegenOpen(true)}
             className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-amber-900 hover:bg-amber-100"
-            title="Queue a regenerate signal in movie_memory.db signals table"
+            title="Queue regeneration request"
           >
             ↻ Regen
           </button>
@@ -404,7 +403,7 @@ export const TruthScratchpadPanel: React.FC<TruthScratchpadPanelProps> = ({
           </div>
           <div>
             <h3 className="text-sm font-bold">
-              Agent Signals Queue (`movie_memory.db` → `signals`)
+              Agent Signals Queue
             </h3>
             <p className="font-mono text-[11px] text-white/70">
               {signals.length} pending signal{signals.length === 1 ? '' : 's'} shared with agents
@@ -432,7 +431,7 @@ export const TruthScratchpadPanel: React.FC<TruthScratchpadPanelProps> = ({
       {/* Signals List */}
       {signals.length === 0 ? (
         <div className="rounded-xl border border-dashed border-[#E1D9EC] bg-[#F7F6FA] p-8 text-center text-xs text-[#2D2D30]/70">
-          No pending signals in <code>movie_memory.db</code>. Click <strong>↻ Regen</strong> on any plate, keyframe, video, or audio item to queue a signal for the agent.
+          No pending signals. Click <strong>↻ Regen</strong> on any plate, keyframe, video, or audio item to queue a signal for the agent.
         </div>
       ) : (
         <div className="divide-y divide-[#E1D9EC] overflow-hidden rounded-xl border border-[#E1D9EC] bg-white">
@@ -497,7 +496,7 @@ export const TruthScratchpadPanel: React.FC<TruthScratchpadPanelProps> = ({
                 disabled={deletingId === sig.id}
                 onClick={() => void handleDelete(sig.id)}
                 className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1.5 font-mono text-[11px] font-semibold text-rose-800 hover:bg-rose-100 disabled:opacity-50"
-                title="Delete this signal from movie_memory.db before execution"
+                title="Delete this signal before execution"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 {deletingId === sig.id ? 'Deleting...' : 'Delete'}

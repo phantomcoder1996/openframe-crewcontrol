@@ -637,7 +637,7 @@ const AudioRecordModal: React.FC<AudioRecordModalProps> = ({
                 )}
                 {!fallbackEn && !fallbackAr && (
                   <p className="text-xs text-white/60">
-                    No script or TTS prompt found in <code>movie_memory.db</code> for {shotId}. Record freely!
+                    No script or TTS prompt found for {shotId}. Record freely!
                   </p>
                 )}
               </div>
@@ -1384,7 +1384,7 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                                     ? 'bg-[#2D2D30] text-[#FFD700]'
                                     : 'border border-[#E1D9EC] bg-white text-[#2D2D30] hover:bg-[#E1D9EC]/50'
                                 }`}
-                                title="Lock this take in movie_memory.db"
+                                title="Lock this take"
                               >
                                 {isLocked ? '🔒 Locked' : 'Lock'}
                               </button>
@@ -1398,7 +1398,7 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                                     })
                                   }
                                   className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-amber-900 hover:bg-amber-100"
-                                  title="Queue regenerate signal in movie_memory.db signals table"
+                                  title="Queue regeneration request"
                                 >
                                   ↻ Regen
                                 </button>
@@ -1972,7 +1972,7 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                                     })
                                   }
                                   className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 font-mono text-xs font-semibold text-amber-900 hover:bg-amber-100"
-                                  title="Queue regenerate signal in movie_memory.db signals table"
+                                  title="Queue regeneration request"
                                 >
                                   ↻ Regen
                                 </button>
@@ -2442,7 +2442,7 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                                   })
                                 }
                                 className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-amber-900 hover:bg-amber-100"
-                                title="Queue regenerate signal in movie_memory.db signals table"
+                                title="Queue regeneration request"
                               >
                                 ↻ Regen
                               </button>
@@ -2727,7 +2727,7 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                                     })
                                   }
                                   className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-amber-900 hover:bg-amber-100"
-                                  title="Queue regenerate signal in movie_memory.db signals table"
+                                  title="Queue regeneration request"
                                 >
                                   ↻ Regen
                                 </button>
