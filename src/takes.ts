@@ -1,4 +1,10 @@
-import type { TruthCandidate } from './types';
+import type { TruthCandidate, VideoConditioningMode } from './types';
+
+export function keyframeRequirement(mode: VideoConditioningMode, side: '0' | 'N'): 'Required' | 'Not required' | 'Unrecorded' {
+  if (mode === 'unknown') return 'Unrecorded';
+  if (mode === 'start_end_frames' || (mode === 'start_frame_only' && side === '0')) return 'Required';
+  return 'Not required';
+}
 
 export function defaultTakeIndex(candidates: TruthCandidate[]): number {
   const canonical = candidates.findIndex((c) => c.isCanonical);

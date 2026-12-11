@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { loadProjectOutputs, discoverProjects } from '../server/parsers.ts';
 import { buildTruthAssemblePayload } from '../server/truth.ts';
-import { defaultTakeIndex, isLockedTake, takeApprovalLabel } from '../src/takes.ts';
+import { defaultTakeIndex, isLockedTake, keyframeRequirement, takeApprovalLabel } from '../src/takes.ts';
 
 for (const [projectName, shot] of [
   ['fixture-alpha', 'SCENE_03B_SHOT_01'],
@@ -103,4 +103,15 @@ test('previewing a pending take never makes it locked', () => {
   assert.equal(isLockedTake(pending), false);
   assert.equal(takeApprovalLabel(pending), 'Pending');
   assert.equal(takeApprovalLabel({ ...pending, approvalStatus: 'rejected' }), 'Rejected');
+});
+
+test('keyframe placeholders distinguish required, unnecessary and unrecorded frame roles', () => {
+  const requirements = (mode: Parameters<typeof keyframeRequirement>[0]) =>
+    (['0', 'N'] as const).map((side) => keyframeRequirement(mode, side));
+  assert.deepEqual(requirements('start_end_frames'), ['Required', 'Required']);
+  assert.deepEqual(requirements('start_frame_only'), ['Required', 'Not required']);
+  for (const mode of ['reference_images', 'chain_continue', 'text_only'] as const) {
+    assert.deepEqual(requirements(mode), ['Not required', 'Not required']);
+  }
+  assert.deepEqual(requirements('unknown'), ['Unrecorded', 'Unrecorded']);
 });
