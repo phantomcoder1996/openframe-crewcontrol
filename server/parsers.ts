@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import matter from 'gray-matter';
 import {
@@ -111,13 +112,57 @@ function parsePrimarySkillsFromBody(body: string): string[] {
   return skills;
 }
 
-function extractMcpServers(body: string, primarySkills: string[]): McpServerUsage[] {
+const FLOW_TOOLS_BY_AGENT: Partial<Record<AgentId, string[]>> = {
+  production_supervisor: [
+    'flow_status',
+    'flow_new_project',
+    'flow_assets',
+    'flow_character',
+    'flow_generate',
+    'flow_wait',
+    'flow_download',
+    'flow_continue',
+    'flow_edit',
+    'flow_narrate',
+    'flow_assemble',
+    'flow_transcribe',
+    'flow_captions',
+  ],
+  art_director: ['flow_generate', 'flow_character', 'flow_character_edit', 'flow_assets'],
+  keyframe_artist: ['flow_generate', 'flow_assets'],
+  cinematographer: ['flow_generate', 'flow_continue', 'flow_edit', 'flow_techniques', 'flow_wait'],
+  voice_director: ['flow_voices', 'flow_narrate', 'flow_transcribe'],
+  sound_designer: ['flow_assemble', 'flow_captions'],
+};
+
+function isFlowMcpConnected(skills: SkillInfo[]): boolean {
+  const mcpDir = path.join(os.homedir(), '.gemini', 'antigravity-cli', 'mcp', 'flow');
+  return (
+    fs.existsSync(mcpDir) ||
+    skills.some((s) => s.name === 'exec-google-flow' || s.name === 'google-flow-execution')
+  );
+}
+
+function extractMcpServers(
+  agentId: AgentId,
+  body: string,
+  primarySkills: string[],
+  skills: SkillInfo[]
+): McpServerUsage[] {
   const servers: McpServerUsage[] = [];
   const lines = body.split(/\r?\n/);
 
-  // 1. Google Flow MCP (flow-mcp)
-  const flowTools = Array.from(new Set(body.match(/\bflow_[a-z_]+\b/g) || [])).sort();
-  if (flowTools.length > 0 || primarySkills.includes('google-flow-execution')) {
+  // 1. Google Flow MCP (flow)
+  const bodyFlowTools = Array.from(new Set(body.match(/\bflow_[a-z_]+\b/g) || [])).sort();
+  const mappedFlowTools = FLOW_TOOLS_BY_AGENT[agentId] || [];
+  const flowConnected = isFlowMcpConnected(skills);
+  const usesFlow =
+    bodyFlowTools.length > 0 ||
+    primarySkills.includes('google-flow-execution') ||
+    primarySkills.includes('exec-google-flow') ||
+    (flowConnected && mappedFlowTools.length > 0);
+
+  if (usesFlow) {
     const flowInstructions: string[] = [];
     for (const line of lines) {
       const trimmed = line.trim();
@@ -125,24 +170,36 @@ function extractMcpServers(body: string, primarySkills: string[]): McpServerUsag
         trimmed &&
         (/\bflow_[a-z_]+\b/.test(trimmed) ||
           /Google Flow MCP/i.test(trimmed) ||
-          /FLOW COMPOSER/i.test(trimmed))
+          /FLOW COMPOSER/i.test(trimmed) ||
+          /exec-google-flow/i.test(trimmed))
       ) {
         flowInstructions.push(trimmed.replace(/^[-*]\s+/, ''));
       }
     }
+    if (flowInstructions.length === 0 && flowConnected) {
+      flowInstructions.push(
+        agentId === 'production_supervisor'
+          ? 'Connected to Google Flow MCP (`flow`) — Coordinator dispatches all `flow_*` tool calls.'
+          : 'Routed via Coordinator to connected Google Flow MCP (`flow`) using `exec-google-flow`.'
+      );
+    }
+    const mergedTools = Array.from(new Set([...bodyFlowTools, ...mappedFlowTools])).sort();
     servers.push({
-      server: 'flow-mcp',
-      displayName: 'Google Flow MCP (flow-mcp)',
-      tools: flowTools,
+      server: 'flow',
+      displayName: 'Google Flow MCP (flow)',
+      tools: mergedTools,
       instructions: Array.from(new Set(flowInstructions)),
     });
   }
 
   // 2. Fish Audio MCP / API (fish-audio)
-  if (/\bfish[-_ ]audio\b|\btext_to_speech\b|\bs2\.1-pro-free\b/i.test(body) || primarySkills.includes('fish-audio-api')) {
-    const fishTools = Array.from(
-      new Set(body.match(/\b(?:text_to_speech)\b/g) || [])
-    );
+  if (
+    /\bfish[-_ ]audio\b|\btext_to_speech\b|\bs2\.1-pro-free\b|\bexec-fish-audio\b/i.test(body) ||
+    primarySkills.includes('fish-audio-api') ||
+    primarySkills.includes('exec-fish-audio') ||
+    agentId === 'voice_director'
+  ) {
+    const fishTools = Array.from(new Set(body.match(/\b(?:text_to_speech)\b/g) || []));
     const fishInstructions: string[] = [];
     for (const line of lines) {
       const trimmed = line.trim();
@@ -161,6 +218,26 @@ function extractMcpServers(body: string, primarySkills: string[]): McpServerUsag
       displayName: 'Fish Audio MCP & Neural TTS',
       tools: fishTools.length > 0 ? fishTools : ['text_to_speech'],
       instructions: Array.from(new Set(fishInstructions)),
+    });
+  }
+
+  // 3. ElevenLabs MCP / SFX (elevenlabs)
+  if (
+    /\bexec-elevenlabs\b|\belevenlabs\b/i.test(body) ||
+    primarySkills.includes('exec-elevenlabs')
+  ) {
+    const elInstructions: string[] = [];
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (trimmed && /elevenlabs/i.test(trimmed)) {
+        elInstructions.push(trimmed.replace(/^[-*]\s+/, ''));
+      }
+    }
+    servers.push({
+      server: 'elevenlabs',
+      displayName: 'ElevenLabs MCP (SFX & Voice)',
+      tools: ['sound_generation', 'text_to_speech'],
+      instructions: Array.from(new Set(elInstructions)),
     });
   }
 
@@ -215,7 +292,7 @@ export function loadStudioGraph(workdir: string): StudioGraph {
         allSkills: allSkillNames,
         filePath: fullPath,
         body: trimmedBody,
-        mcpServers: extractMcpServers(trimmedBody, primarySkills),
+        mcpServers: extractMcpServers(id, trimmedBody, primarySkills, skills),
       });
     }
   }

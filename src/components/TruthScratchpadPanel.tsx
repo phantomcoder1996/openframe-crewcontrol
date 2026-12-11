@@ -140,6 +140,7 @@ export const RegenSignalModal: React.FC<RegenSignalModalProps> = ({
 }) => {
   const [instruction, setInstruction] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   if (!open) return null;
 
@@ -195,6 +196,11 @@ export const RegenSignalModal: React.FC<RegenSignalModalProps> = ({
             Any downstream dependents will be shown for your approval before cascading.
           </div>
         </div>
+        {submitError && (
+          <div className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+            {submitError}
+          </div>
+        )}
         <div className="mt-4 flex items-center justify-end gap-2">
           <button
             type="button"
@@ -208,10 +214,13 @@ export const RegenSignalModal: React.FC<RegenSignalModalProps> = ({
             disabled={submitting}
             onClick={async () => {
               setSubmitting(true);
+              setSubmitError(null);
               try {
                 await onSubmit(instruction.trim());
                 setInstruction('');
                 onClose();
+              } catch (err) {
+                setSubmitError((err as Error).message || 'Failed to queue signal');
               } finally {
                 setSubmitting(false);
               }

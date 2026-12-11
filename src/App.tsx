@@ -221,18 +221,20 @@ export function App() {
         body: JSON.stringify({ action }),
       }
     );
-    if (res.ok) {
-      const data = (await res.json()) as {
-        truth: NonNullable<ProjectOutputs['truth']>;
-        truthAssembleJson: string;
-      };
-      setOutputs((prev) =>
-        prev
-          ? { ...prev, truth: data.truth, truthAssembleJson: data.truthAssembleJson }
-          : prev
-      );
-      await fetchStudioData(selectedProject);
+    if (!res.ok) {
+      const errData = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(errData.error || `Signal action failed (${res.status})`);
     }
+    const data = (await res.json()) as {
+      truth: NonNullable<ProjectOutputs['truth']>;
+      truthAssembleJson: string;
+    };
+    setOutputs((prev) =>
+      prev
+        ? { ...prev, truth: data.truth, truthAssembleJson: data.truthAssembleJson }
+        : prev
+    );
+    await fetchStudioData(selectedProject);
   };
 
   const handleStagePillClick = (tab: TabKey) => {

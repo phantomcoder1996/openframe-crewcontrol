@@ -21,7 +21,7 @@ function inferAgentFromPath(filePath: string): AgentId {
   if (normalized.includes('03_keyframe') || normalized.includes('/keyframes/')) {
     return 'keyframe_artist';
   }
-  if (normalized.includes('04_cinematographer') || normalized.includes('/videos/')) {
+  if (normalized.includes('04_cinematographer') || normalized.includes('04a_cinematographer') || normalized.includes('/videos/')) {
     return 'cinematographer';
   }
   if (normalized.includes('05_soundstage') || normalized.includes('/audio/')) {
@@ -36,8 +36,29 @@ function inferAgentFromPath(filePath: string): AgentId {
   return 'production_supervisor';
 }
 
+function parseMcpArguments(args: Record<string, unknown>): Record<string, unknown> {
+  const rawArgs = args.Arguments ?? args.arguments;
+  if (rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs)) {
+    return rawArgs as Record<string, unknown>;
+  }
+  if (typeof rawArgs === 'string') {
+    const cleaned = cleanArgString(rawArgs);
+    try {
+      const parsed = JSON.parse(cleaned);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      // fall through
+    }
+  }
+  return args;
+}
+
 function inferAgentFromFlowTool(toolName: string, args: Record<string, unknown>): AgentId {
   const t = toolName.toLowerCase();
+  const payload = parseMcpArguments(args);
+
   if (t.includes('character')) return 'art_director';
   if (t === 'flow_agent_images') return 'keyframe_artist';
   if (t === 'flow_narrate' || t === 'flow_voices' || t === 'flow_transcribe') {
@@ -45,11 +66,26 @@ function inferAgentFromFlowTool(toolName: string, args: Record<string, unknown>)
   }
   if (t === 'flow_assemble' || t === 'flow_captions') return 'sound_designer';
   if (t === 'flow_generate') {
-    const rawType = String(args.type || '').replace(/^"|"$/g, '').toLowerCase();
-    if (rawType === 'image') return 'keyframe_artist';
+    const scenes = Array.isArray(payload.scenes)
+      ? (payload.scenes as Array<Record<string, unknown>>)
+      : [];
+    const firstScene = scenes[0] || {};
+    const rawType = String(payload.type || firstScene.type || '')
+      .replace(/^"|"$/g, '')
+      .toLowerCase();
+
+    if (rawType === 'image') {
+      const title = String(firstScene.title || payload.title || '').toLowerCase();
+      if (/^(char_|loc_|prop_)/.test(title)) {
+        return 'art_director';
+      }
+      return 'keyframe_artist';
+    }
     return 'cinematographer';
   }
-  if (t === 'flow_continue' || t === 'flow_edit') return 'cinematographer';
+  if (t === 'flow_continue' || t === 'flow_edit' || t === 'flow_extend' || t === 'flow_techniques') {
+    return 'cinematographer';
+  }
   return 'production_supervisor';
 }
 

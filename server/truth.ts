@@ -302,20 +302,46 @@ function runDbQueryCached(workdir: string, dbPath: string): unknown | null {
   }
 }
 
-function runDbCli(workdir: string, args: string[]): unknown | null {
+function runDbCli(workdir: string, args: string[], strict = false): unknown | null {
   const cliPath = resolveCliPath(workdir);
-  if (!cliPath) return null;
+  if (!cliPath) {
+    if (strict) throw new Error(`studio_toolkit/cli.py not found in ${workdir}`);
+    return null;
+  }
   try {
     const out = execFileSync('python3', [cliPath, ...args], { encoding: 'utf-8' });
     return JSON.parse(out);
-  } catch {
+  } catch (err) {
+    if (strict) {
+      const msg = (err as { stderr?: Buffer | string; message?: string })?.stderr?.toString() || (err as Error).message;
+      throw new Error(`DB CLI failed (${args[0]}): ${msg}`);
+    }
     return null;
   }
 }
 
+function inferShotIdFromTruthItemId(itemId: string): string | undefined {
+  if (itemId.startsWith('kf:')) {
+    const rest = itemId.slice(3).replace(/:F[0N]$/i, '');
+    return rest || undefined;
+  }
+  if (itemId.startsWith('video:')) return itemId.slice(6) || undefined;
+  if (itemId.startsWith('audio:')) return itemId.slice(6) || undefined;
+  if (itemId.startsWith('sfx:')) return itemId.slice(4) || undefined;
+  return itemId.match(/(SCENE_[A-Z0-9]+_SHOT_\d+)/i)?.[1];
+}
+
+function inferSceneIdFromShotId(shotId?: string): string {
+  if (!shotId) return '';
+  const shotMatch = shotId.match(/^(.*?)_SHOT_/i);
+  if (shotMatch && shotMatch[1]) return shotMatch[1];
+  const parts = shotId.split('_');
+  return parts.length > 1 ? parts[0] : '';
+}
+
 function mapTruthItemToDbTarget(itemId: string, item?: TruthItem): { table: string; targetId: string; shotId?: string; sceneId?: string } {
-  const sid = item?.shotId || itemId.match(/(SCENE_\d+_SHOT_\d+)/)?.[1];
-  const sceneId = sid ? sid.split('_').slice(0, 2).join('_') : '';
+  const sid = item?.shotId || inferShotIdFromTruthItemId(itemId);
+  const sceneId = inferSceneIdFromShotId(sid);
   if (itemId.startsWith('asset:') || itemId.startsWith('prop:') || item?.category === 'asset' || item?.category === 'prop') {
     const candidateTarget =
       item?.approvedFlowHandle?.startsWith('@')
@@ -1440,7 +1466,7 @@ export function applyTruthAction(
           ];
           if (mapped.sceneId) sigArgs.push('--scene-id', mapped.sceneId);
           if (mapped.shotId) sigArgs.push('--shot-id', mapped.shotId);
-          runDbCli(workdir, sigArgs);
+          runDbCli(workdir, sigArgs, true);
         }
       }
     } else if (payload.type === 'create_signal') {
@@ -1455,7 +1481,7 @@ export function applyTruthAction(
       ];
       if (mapped.sceneId) sigArgs.push('--scene-id', mapped.sceneId);
       if (mapped.shotId) sigArgs.push('--shot-id', mapped.shotId);
-      runDbCli(workdir, sigArgs);
+      runDbCli(workdir, sigArgs, true);
       if (targetItem && (payload.action === 'regenerate' || payload.action === 'revise_prompt')) {
         runDbCli(workdir, ['db-update', '--db', dbPath, '--type', mapped.table, '--id', mapped.targetId, '--status', 'rejected', '--note', payload.note.trim()]);
       } else if (targetItem && payload.action === 'lock') {
@@ -1463,7 +1489,7 @@ export function applyTruthAction(
       }
     } else if (payload.type === 'resolve_signal') {
       if (/^\d+$/.test(payload.signalId)) {
-        runDbCli(workdir, ['db-signal-done', '--db', dbPath, '--id', payload.signalId]);
+        runDbCli(workdir, ['db-signal-done', '--db', dbPath, '--id', payload.signalId], true);
       }
     } else if (payload.type === 'update_image_shot') {
       runDbCli(workdir, ['db-update', '--db', dbPath, '--type', 'image_shot', '--id', String(payload.id), '--status', payload.status]);

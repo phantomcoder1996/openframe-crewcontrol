@@ -8,10 +8,9 @@ import {
   Plug,
   RotateCw,
   Save,
-  Sliders,
   X,
 } from 'lucide-react';
-import type { AgentId, AgentNode, SkillInfo } from '../types';
+import type { AgentNode, SkillInfo } from '../types';
 import { MascotSvg } from './MascotSvg';
 
 interface AgentKnobPanelProps {
@@ -21,122 +20,6 @@ interface AgentKnobPanelProps {
   onSaveAgent: (agentName: string, primarySkills: string[], model: string) => Promise<void>;
   onSaveSkill: (skillName: string, rawContent: string) => Promise<void>;
 }
-
-interface KnobValues {
-  creativity: number;
-  shotCeiling: number;
-  strictness: number;
-}
-
-const DEFAULT_KNOBS: Record<AgentId, KnobValues> = {
-  production_supervisor: { creativity: 0.4, shotCeiling: 8, strictness: 95 },
-  showrunner: { creativity: 0.7, shotCeiling: 8, strictness: 80 },
-  screenwriter: { creativity: 0.6, shotCeiling: 8, strictness: 85 },
-  art_director: { creativity: 0.3, shotCeiling: 8, strictness: 100 },
-  voice_director: { creativity: 0.4, shotCeiling: 7, strictness: 90 },
-  cinematographer: { creativity: 0.4, shotCeiling: 8, strictness: 95 },
-  keyframe_artist: { creativity: 0.3, shotCeiling: 8, strictness: 100 },
-  sound_designer: { creativity: 0.5, shotCeiling: 8, strictness: 90 },
-};
-
-const KNOBS_STORAGE_KEY = 'my_animation_studio_knobs_v1';
-
-function loadAgentKnobs(agentId: AgentId): KnobValues {
-  try {
-    const raw = localStorage.getItem(KNOBS_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<Record<AgentId, KnobValues>>;
-      if (parsed[agentId]) return parsed[agentId]!;
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return DEFAULT_KNOBS[agentId];
-}
-
-function saveAgentKnobs(agentId: AgentId, values: KnobValues): void {
-  try {
-    const raw = localStorage.getItem(KNOBS_STORAGE_KEY);
-    const parsed = raw ? (JSON.parse(raw) as Record<string, KnobValues>) : {};
-    parsed[agentId] = values;
-    localStorage.setItem(KNOBS_STORAGE_KEY, JSON.stringify(parsed));
-  } catch {
-    // ignore storage errors
-  }
-}
-
-interface RotaryKnobProps {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  step?: number;
-  unit?: string;
-  onChange: (val: number) => void;
-}
-
-const RotaryKnob: React.FC<RotaryKnobProps> = ({
-  label,
-  value,
-  min,
-  max,
-  step = 1,
-  unit = '',
-  onChange,
-}) => {
-  const ratio = (value - min) / (max - min || 1);
-  const angle = -135 + ratio * 270;
-
-  const stepUp = () => {
-    const next = value + step > max + 1e-6 ? min : Number((value + step).toFixed(2));
-    onChange(next);
-  };
-
-  const stepDown = () => {
-    const next = value - step < min - 1e-6 ? max : Number((value - step).toFixed(2));
-    onChange(next);
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'ArrowUp' || e.key === 'ArrowRight') {
-      e.preventDefault();
-      stepUp();
-    } else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') {
-      e.preventDefault();
-      stepDown();
-    }
-  };
-
-  return (
-    <div className="flex flex-col items-center rounded-xl border border-[#E1D9EC] bg-[#F7F6FA] p-3">
-      <button
-        type="button"
-        onClick={stepUp}
-        onKeyDown={handleKeyDown}
-        onWheel={(e) => {
-          e.preventDefault();
-          if (e.deltaY < 0) stepUp();
-          else stepDown();
-        }}
-        aria-label={`${label}: ${value}${unit}`}
-        title="Click, scroll, or use arrow keys to dial"
-        className="group relative flex h-14 w-14 items-center justify-center rounded-full border-2 border-[#2D2D30] bg-white shadow-inner transition hover:border-[#FFD700] focus:border-[#FFD700] focus:outline-none"
-      >
-        <div
-          className="flex h-full w-full items-start justify-center pt-1.5 transition-transform duration-150"
-          style={{ transform: `rotate(${angle}deg)` }}
-        >
-          <span className="h-3 w-1 rounded-full bg-[#2D2D30] group-hover:bg-[#FFD700]" />
-        </div>
-        <span className="absolute -bottom-1 rounded bg-[#2D2D30] px-1.5 py-0.2 font-mono text-[10px] font-semibold text-[#FFD700]">
-          {value}
-          {unit}
-        </span>
-      </button>
-      <span className="mt-2.5 text-center text-[11px] font-medium text-[#2D2D30]">{label}</span>
-    </div>
-  );
-};
 
 export const AgentKnobPanel: React.FC<AgentKnobPanelProps> = ({
   agent,
@@ -151,8 +34,6 @@ export const AgentKnobPanel: React.FC<AgentKnobPanelProps> = ({
   const [savedBanner, setSavedBanner] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
-  const [knobs, setKnobs] = useState<KnobValues>(() => loadAgentKnobs(agent.id));
-
   const [editingSkillName, setEditingSkillName] = useState<string | null>(
     agent.primarySkills[0] || skills[0]?.name || null
   );
@@ -164,7 +45,6 @@ export const AgentKnobPanel: React.FC<AgentKnobPanelProps> = ({
   useEffect(() => {
     setSelectedSkills(agent.primarySkills);
     setModel(agent.model || 'inherit');
-    setKnobs(loadAgentKnobs(agent.id));
     setEditingSkillName((prev) =>
       prev && skills.some((s) => s.name === prev)
         ? prev
@@ -178,14 +58,6 @@ export const AgentKnobPanel: React.FC<AgentKnobPanelProps> = ({
     const found = skills.find((s) => s.name === editingSkillName);
     setSkillDraft(found?.rawContent || '');
   }, [editingSkillName, skills]);
-
-  const updateKnob = (patch: Partial<KnobValues>) => {
-    setKnobs((prev) => {
-      const next = { ...prev, ...patch };
-      saveAgentKnobs(agent.id, next);
-      return next;
-    });
-  };
 
   const toggleSkill = (name: string) => {
     setSelectedSkills((prev) =>
@@ -273,46 +145,8 @@ export const AgentKnobPanel: React.FC<AgentKnobPanelProps> = ({
       </div>
 
       <div className="grid grid-cols-1 gap-6 p-5 lg:grid-cols-12">
-        {/* Left: Rotary Knobs, Model & Primary Skill Toggles */}
+        {/* Left: Model & Primary Skill Toggles */}
         <div className="space-y-5 lg:col-span-5">
-          <div>
-            <div className="mb-2.5 flex items-center justify-between">
-              <span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#2D2D30]/70">
-                <Sliders className="h-3.5 w-3.5" />
-                Studio Parameter Dials
-              </span>
-              <span className="text-[11px] text-[#2D2D30]/50">Click or scroll dial</span>
-            </div>
-            <div className="grid grid-cols-3 gap-2.5">
-              <RotaryKnob
-                label="Creativity"
-                value={knobs.creativity}
-                min={0.1}
-                max={1.0}
-                step={0.1}
-                onChange={(creativity) => updateKnob({ creativity })}
-              />
-              <RotaryKnob
-                label="Shot Ceiling"
-                value={knobs.shotCeiling}
-                min={4}
-                max={10}
-                step={1}
-                unit="s"
-                onChange={(shotCeiling) => updateKnob({ shotCeiling })}
-              />
-              <RotaryKnob
-                label="Lock Strict"
-                value={knobs.strictness}
-                min={50}
-                max={100}
-                step={10}
-                unit="%"
-                onChange={(strictness) => updateKnob({ strictness })}
-              />
-            </div>
-          </div>
-
           {/* Model Selector */}
           <div>
             <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-[#2D2D30]/70">
