@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { defaultTakeIndex, isLockedTake, takeApprovalLabel } from '../takes';
 import {
   BookOpen,
   Check,
@@ -46,65 +47,6 @@ export type TabKey =
   | 'costs'
   | 'truth';
 
-
-interface CreditBadgeInputProps {
-  value: number;
-  onChange: (next: number) => void;
-  label?: string;
-  compact?: boolean;
-}
-
-const CreditBadgeInput: React.FC<CreditBadgeInputProps> = ({
-  value,
-  onChange,
-  label,
-  compact = false,
-}) => {
-  const [draft, setDraft] = useState(String(value));
-
-  useEffect(() => {
-    setDraft(String(value));
-  }, [value]);
-
-  const commit = () => {
-    const parsed = Math.max(0, Math.round(Number(draft) || 0));
-    setDraft(String(parsed));
-    if (parsed !== value) {
-      onChange(parsed);
-    }
-  };
-
-  return (
-    <label
-      className={`inline-flex items-center gap-1 rounded-lg border border-[#E1D9EC] bg-white font-mono text-[#1E1E1E] shadow-sm ${
-        compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2 py-1 text-[11px]'
-      }`}
-      onClick={(e) => e.stopPropagation()}
-      title="Edit credits used"
-    >
-      <Coins className={`${compact ? 'h-2.5 w-2.5' : 'h-3 w-3'} text-[#D4AF37]`} />
-      {label && <span className="text-[#2D2D30]/70">{label}</span>}
-      <input
-        type="number"
-        min={0}
-        step={1}
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={commit}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') {
-            commit();
-            (e.currentTarget as HTMLInputElement).blur();
-          }
-        }}
-        className={`bg-transparent text-right font-semibold text-[#1E1E1E] focus:outline-none ${
-          compact ? 'w-10 text-[10px]' : 'w-12 text-[11px]'
-        }`}
-      />
-      <span className="text-[#2D2D30]/60">cr</span>
-    </label>
-  );
-};
 
 const STUDIO_MODELS = [
   'Veo 3.1 - Lite',
@@ -404,7 +346,7 @@ const AudioRecordModal: React.FC<AudioRecordModalProps> = ({
   onSaved,
 }) => {
   const [language, setLanguage] = useState(initialLanguage || 'en');
-  const [customLang, setCustomLang] = useState('');
+  const [customLang] = useState('');
   const [recording, setRecording] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
@@ -849,6 +791,9 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
   const activeDoc = docOptions.find((d) => d.name === openDocName);
 
   const renderedKeyframeCount = outputs.keyframes.filter((k) => k.frame0 || k.frameN).length;
+  const pendingPlates = Object.values(outputs.truth?.items || {}).filter((item) =>
+    (item.category === 'asset' || item.category === 'prop') && item.assetCategory !== 'voice' &&
+    !item.approvedUri && !item.candidates.some((candidate) => candidate.mediaUrl));
 
   const tabs: { key: TabKey; label: string; icon: React.ReactNode; badge?: string | number }[] = [
     {
@@ -861,7 +806,7 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
       key: 'plates',
       label: 'Stage 2 Asset Plates',
       icon: <Layers className="h-4 w-4" />,
-      badge: outputs.plates.length,
+      badge: pendingPlates.length ? `${outputs.plates.length}/${outputs.plates.length + pendingPlates.length}` : outputs.plates.length,
     },
     {
       key: 'keyframes',
@@ -884,9 +829,9 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
       icon: <Music className="h-4 w-4" />,
       badge: (() => {
         const truthSoundCount = Object.values(outputs.truth?.items || {}).filter(
-          (it) => (it.category === 'audio' || it.id.startsWith('sfx:')) && it.candidates.some((c) => c.hasAudio !== false && Boolean(c.mediaUrl))
+          (it) => it.category === 'audio' || it.id.startsWith('sfx:')
         ).length;
-        return Math.max(truthSoundCount, outputs.soundstage.audioFiles.length, outputs.soundstage.cues.length);
+        return truthSoundCount;
       })(),
     },
     {
@@ -914,14 +859,15 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
     JSON.stringify(
       {
         type: 'video',
-        model: activeCand?.model || vp.model,
-        duration: vp.flowDuration ?? 8,
+        model: activeCand ? activeCand.model : vp.model,
+        duration: vp.flowDuration ?? (Number.parseFloat(vp.duration) || undefined),
         ...(vp.resolution ? { resolution: vp.resolution } : {}),
-        ...(vp.firstFrame ? { first_frame: vp.firstFrame } : {}),
-        ...(vp.lastFrame ? { last_frame: vp.lastFrame } : {}),
-        ...(vp.referenceImages?.length ? { reference_images: vp.referenceImages } : {}),
+        ...((activeCand?.dbId ? activeCand.firstFrame : vp.firstFrame) ? { first_frame: activeCand?.dbId ? activeCand.firstFrame : vp.firstFrame } : {}),
+        ...((activeCand?.dbId ? activeCand.lastFrame : vp.lastFrame) ? { last_frame: activeCand?.dbId ? activeCand.lastFrame : vp.lastFrame } : {}),
+        ...((activeCand?.dbId ? activeCand.referenceImages : vp.referenceImages)?.length
+          ? { reference_images: activeCand?.dbId ? activeCand.referenceImages : vp.referenceImages } : {}),
         ...(vp.onScreenText !== undefined ? { on_screen_text: vp.onScreenText } : {}),
-        prompt: activeCand?.prompt || vp.flowPrompt || vp.fullPrompt,
+        prompt: activeCand ? activeCand.prompt || '' : vp.flowPrompt || vp.fullPrompt,
       },
       null,
       2
@@ -932,12 +878,11 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
     frame: '0' | 'N',
     activeCand?: TruthCandidate
   ) => {
-    const prompt =
-      activeCand?.prompt ||
+    const prompt = activeCand ? activeCand.prompt || '' :
       (frame === '0'
         ? kf.frame0FlowPrompt || kf.frame0Prompt || ''
         : kf.frameNFlowPrompt || kf.frameNPrompt || '');
-    const refs = frame === '0' ? kf.frame0Refs : kf.frameNRefs;
+    const refs = activeCand?.dbId ? activeCand.referenceImages : frame === '0' ? kf.frame0Refs : kf.frameNRefs;
     return JSON.stringify(
       {
         type: 'image',
@@ -1104,6 +1049,24 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
 
       {/* Tab Content */}
       <div className="p-5">
+        {outputs.consistency && (
+          <details className="mb-4 rounded-lg border border-[#E1D9EC] bg-[#F7F6FA] p-3 text-xs text-[#2D2D30]">
+            <summary className="cursor-pointer font-semibold">
+              Database audit: {outputs.consistency.errors} errors, {outputs.consistency.warnings} provenance warnings
+            </summary>
+            <p className="mt-2">
+              Takes are grouped by shot and frame role; dialogue and sound cues additionally use stem, language and cue ID.
+              Canonical means the highest locked take, otherwise the highest approved take with media. Pending and rejected takes stay in history.
+            </p>
+            <ul className="mt-2 max-h-48 space-y-1 overflow-y-auto">
+              {outputs.consistency.issues.map((issue) => (
+                <li key={`${issue.table}:${issue.id}:${issue.code}`}>
+                  {issue.table} #{issue.id} ({issue.slot_key}): {issue.message}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
         {/* TAB 1: Script & Dual-Audio Sync */}
         {activeTab === 'script' && (
           <div className="space-y-3">
@@ -1227,6 +1190,13 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
         {/* TAB 2: Stage 2 Asset Plates */}
         {activeTab === 'plates' && (
           <div className="space-y-4">
+            {pendingPlates.map((item) => (
+              <div key={item.id} className="min-w-0 rounded-xl border border-dashed border-[#E1D9EC] bg-[#F7F6FA] p-4 text-xs text-[#2D2D30]/70">
+                <h4 className="break-words font-mono font-semibold">{item.title}</h4>
+                <p className="mt-1">Pending plate — no media recorded.</p>
+                {item.humanNote && <p className="mt-1 break-words">{item.humanNote}</p>}
+              </div>
+            ))}
             {outputs.plates.length === 0 ? (
               <div className="rounded-xl border border-dashed border-[#E1D9EC] bg-[#F7F6FA] p-8 text-center text-xs text-[#2D2D30]/70">
                 No Stage 2 asset plates rendered in <code className="font-mono">assets/</code> or{' '}
@@ -1247,7 +1217,10 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                       .replace(/(?:__|_)((?:take|opt|v)\d+)$/i, '')
                       .toLowerCase()
                       .replace(/[^a-z0-9_]+/g, '_');
-                    const itemId = slug.startsWith('prop_') ? `prop:${slug}` : `asset:${slug}`;
+                    const dbItem = Object.values(outputs.truth?.items || {}).find(
+                      (it) => it.dbAssetId && it.candidates.some((c) => c.mediaUrl === plate.url)
+                    );
+                    const itemId = dbItem?.id || (slug.startsWith('prop_') ? `prop:${slug}` : `asset:${slug}`);
                     const existing = grouped.get(itemId);
                     if (!existing) {
                       grouped.set(itemId, { itemId, primary: plate, takes: [plate] });
@@ -1259,28 +1232,21 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                   return Array.from(grouped.values()).map(({ itemId, primary, takes }) => {
                     const truthItem = outputs.truth?.items[itemId];
                     const cands = truthItem?.candidates || [];
-                    const defaultLockedIdx = Math.max(
-                      0,
-                      cands.findIndex((c) => c.localUri === truthItem?.approvedUri) !== -1
-                        ? cands.findIndex((c) => c.localUri === truthItem?.approvedUri)
-                        : cands.length - 1
-                    );
+                    const defaultLockedIdx = defaultTakeIndex(cands);
                     const activeIdx = Math.min(
                       cands.length > 0 ? cands.length - 1 : 0,
                       Math.max(0, activeKfTakeIdx[itemId] ?? defaultLockedIdx)
                     );
                     const activeCand = cands[activeIdx];
-                    const displayUrl = activeCand?.mediaUrl || primary.url;
+                    const displayUrl = activeCand ? activeCand.mediaUrl : primary.url;
                     const displayName = activeCand
                       ? activeCand.localUri.split('/').pop() || primary.name
                       : primary.name;
-                    const usedModel = activeCand?.model || 'nano-banana-pro';
-                    const assetId = truthItem?.title || itemId.replace(/^(asset|prop):/, '');
-                    const isLocked =
-                      truthItem?.status === 'locked' &&
-                      (!activeCand || truthItem.approvedUri === activeCand.localUri);
+                    const usedModel = activeCand?.model || 'Unrecorded model';
+                    const assetId = truthItem?.dbAssetId || truthItem?.title || itemId.replace(/^(asset|prop):/, '');
+                    const isLocked = activeCand ? isLockedTake(activeCand) : truthItem?.status === 'locked';
                     const isAccepted =
-                      truthItem?.status === 'approved' || truthItem?.status === 'locked';
+                      activeCand ? activeCand.approvalStatus === 'approved' || isLocked : truthItem?.status === 'approved' || isLocked;
 
                     return (
                       <div
@@ -1290,14 +1256,14 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                         <div className="relative bg-white">
                           <button
                             type="button"
-                            onClick={() => openLightbox(plateGallery, displayUrl)}
+                            onClick={() => { if (displayUrl) openLightbox(plateGallery, displayUrl); }}
                             className="aspect-square w-full overflow-hidden bg-white"
                           >
-                            <img
+                            {displayUrl ? <img
                               src={displayUrl}
                               alt={displayName}
                               className="h-full w-full object-contain p-2 transition group-hover:scale-105"
-                            />
+                            /> : <span className="text-xs text-[#2D2D30]/70">No media recorded for this take.</span>}
                           </button>
                           {cands.length > 1 && (
                             <>
@@ -1366,7 +1332,7 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                                   }}
                                   className="h-3.5 w-3.5 rounded border-[#2D2D30]/30 accent-emerald-600"
                                 />
-                                <span>{isAccepted ? 'Approved' : 'Rejected'}</span>
+                                <span>{activeCand ? takeApprovalLabel(activeCand) : isAccepted ? 'Approved' : 'Pending'}</span>
                               </label>
                               <button
                                 type="button"
@@ -1470,16 +1436,11 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
             {(() => {
               const keyframeShots = outputs.keyframes.filter((kf) => {
-                const vidTruth = outputs.truth?.items[`video:${kf.shotId}`];
-                const condMode: VideoConditioningMode =
-                  vidTruth?.conditioningMode ||
-                  outputs.videoPrompts.find((v) => v.shotId === kf.shotId)?.conditioningMode ||
-                  'start_end_frames';
                 const f0Truth = outputs.truth?.items[`kf:${kf.shotId}:F0`];
                 const fnTruth = outputs.truth?.items[`kf:${kf.shotId}:FN`];
                 const hasF0 = Boolean(kf.frame0 || kf.frame0Prompt || kf.frame0FlowPrompt || (f0Truth?.candidates?.length ?? 0) > 0);
                 const hasFN = Boolean(kf.frameN || kf.frameNPrompt || kf.frameNFlowPrompt || (fnTruth?.candidates?.length ?? 0) > 0);
-                return condMode !== 'reference_images' && (hasF0 || hasFN);
+                return hasF0 || hasFN;
               });
               if (keyframeShots.length === 0) {
                 return (
@@ -1556,30 +1517,18 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                         const jsonBtnId = `kf_json_${expandKey}`;
                         const kfTruth = slot.truth;
                         const cands = kfTruth?.candidates || [];
-                        const defaultLockedIdx = Math.max(
-                          0,
-                          cands.findIndex((c) => c.approvalStatus === 'locked') !== -1
-                            ? cands.findIndex((c) => c.approvalStatus === 'locked')
-                            : cands.length - 1
-                        );
+                        const defaultLockedIdx = defaultTakeIndex(cands);
                         const activeIdx = Math.min(
                           cands.length > 0 ? cands.length - 1 : 0,
                           Math.max(0, activeKfTakeIdx[expandKey] ?? defaultLockedIdx)
                         );
                         const activeCand = cands[activeIdx];
-                        const hasAnyPrompt = Boolean(
-                          activeCand?.prompt || slot.flowPrompt || slot.fullPrompt
-                        );
+                        const hasAnyPrompt = Boolean(activeCand ? activeCand.prompt : slot.flowPrompt || slot.fullPrompt);
                         const copyTarget =
-                          activeCand?.prompt || slot.flowPrompt || slot.fullPrompt || '';
-                        const displayMediaUrl = activeCand?.mediaUrl || slot.media?.url;
-                        const usedModel = activeCand?.model || 'nano-banana-pro';
-                        const isActiveLocked =
-                          Boolean(activeCand) &&
-                          (activeCand.approvalStatus === 'locked' ||
-                            (!cands.some((c) => c.approvalStatus === 'locked') &&
-                              activeIdx === cands.length - 1 &&
-                              activeCand.approvalStatus !== 'rejected'));
+                          activeCand ? activeCand.prompt || '' : slot.flowPrompt || slot.fullPrompt || '';
+                        const displayMediaUrl = activeCand ? activeCand.mediaUrl : slot.media?.url;
+                        const usedModel = activeCand?.model || 'Unrecorded model';
+                        const isActiveLocked = isLockedTake(activeCand);
                         const isActiveAccepted =
                           Boolean(activeCand) &&
                           (activeCand.approvalStatus === 'approved' ||
@@ -1712,7 +1661,7 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                                       }}
                                       className="h-3.5 w-3.5 rounded border-[#2D2D30]/30 accent-emerald-600"
                                     />
-                                    <span>{isActiveAccepted ? 'Approved' : 'Rejected'}</span>
+                                    <span>{takeApprovalLabel(activeCand)}</span>
                                   </label>
                                   {activeCand.dbId && (
                                     <button
@@ -1828,9 +1777,9 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                                   </button>
                                 </div>
 
-                                {isExpanded && (activeCand?.prompt || slot.fullPrompt) && (
+                                {isExpanded && copyTarget && (
                                   <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-md bg-[#1E1E1E] p-2.5 font-mono text-[10px] leading-relaxed text-[#F7F6FA]">
-                                    {activeCand?.prompt || slot.fullPrompt}
+                                    {copyTarget}
                                   </pre>
                                 )}
                               </div>
@@ -1895,21 +1844,16 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                 const vidTruthId = `video:${vp.shotId}`;
                 const vidTruth = outputs.truth?.items[vidTruthId];
                 const cands = vidTruth?.candidates || [];
-                const defaultLockedIdx = Math.max(
-                  0,
-                  cands.findIndex((c) => c.approvalStatus === 'locked') !== -1
-                    ? cands.findIndex((c) => c.approvalStatus === 'locked')
-                    : cands.length - 1
-                );
+                const defaultLockedIdx = defaultTakeIndex(cands);
                 const activeIdx = Math.min(
                   cands.length > 0 ? cands.length - 1 : 0,
                   Math.max(0, activeKfTakeIdx[vidTruthId] ?? defaultLockedIdx)
                 );
                 const activeCand = cands[activeIdx];
                 const flowPayload = buildVideoFlowPayload(vp, activeCand);
-                const leftPromptText =
-                  activeCand?.prompt ||
-                  (variant === 'veo' && vp.veoPrompt ? vp.veoPrompt : vp.fullPrompt);
+                const leftPromptText = activeCand
+                  ? activeCand.prompt || 'Original generation prompt was not recorded for this take.'
+                  : (variant === 'veo' && vp.veoPrompt ? vp.veoPrompt : vp.fullPrompt);
 
                 return (
                   <div
@@ -1917,19 +1861,14 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                     className="rounded-xl border border-[#E1D9EC] bg-[#F7F6FA] p-4"
                   >
                     {(() => {
-                      const usedModel = activeCand?.model || vp.model;
-                      const isActiveLocked =
-                        Boolean(activeCand) &&
-                        (activeCand.approvalStatus === 'locked' ||
-                          (!cands.some((c) => c.approvalStatus === 'locked') &&
-                            activeIdx === cands.length - 1 &&
-                            activeCand.approvalStatus !== 'rejected'));
+                      const usedModel = activeCand ? activeCand.model || 'Unrecorded model' : vp.model;
+                      const isActiveLocked = isLockedTake(activeCand);
                       const isActiveAccepted =
                         Boolean(activeCand) &&
                         (activeCand.approvalStatus === 'approved' ||
                           activeCand.approvalStatus === 'locked' ||
                           isActiveLocked);
-                      const displayVideoUrl = activeCand?.mediaUrl || vp.renderedVideo?.url;
+                      const displayVideoUrl = activeCand ? activeCand.mediaUrl : vp.renderedVideo?.url;
 
                       return (
                         <>
@@ -1979,8 +1918,10 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                               )}
                               <button
                                 type="button"
+                                disabled={!activeCand?.prompt?.trim() && Boolean(activeCand)}
+                                title={activeCand && !activeCand.prompt?.trim() ? 'The original generation prompt was not recorded.' : 'Copy selected take prompt JSON'}
                                 onClick={() => void copyText(vp.shotId, flowPayload)}
-                                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E1D9EC] bg-white px-2.5 py-1 text-xs font-medium text-[#2D2D30] hover:bg-[#E1D9EC]/40"
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E1D9EC] bg-white px-2.5 py-1 text-xs font-medium text-[#2D2D30] hover:bg-[#E1D9EC]/40 disabled:cursor-not-allowed disabled:opacity-50"
                               >
                                 {copiedId === vp.shotId ? (
                                   <>
@@ -2058,7 +1999,7 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                                         }}
                                         className="h-3.5 w-3.5 rounded border-[#2D2D30]/30 accent-emerald-600"
                                       />
-                                      <span>{isActiveAccepted ? 'Approved' : 'Rejected'}</span>
+                                      <span>{takeApprovalLabel(activeCand)}</span>
                                     </label>
                                     {activeCand.dbId && (
                                       <button
@@ -2310,13 +2251,11 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
             {(() => {
               const truthAudioMap = new Map(
                 Object.values(outputs.truth?.items || {})
-                  .filter((it) => it.category === 'audio' && it.shotId)
-                  .map((it) => [it.shotId!, it])
+                  .filter((it) => it.category === 'audio' && it.shotId && !it.id.startsWith('sfx:'))
+                  .map((it) => [it.id, it])
               );
               const shotIds = Array.from(
                 new Set([
-                  ...outputs.soundstage.cues.map((c) => c.shotId),
-                  ...outputs.scripts.pairedShots.map((p) => p.shotId),
                   ...Array.from(truthAudioMap.keys()),
                 ])
               ).filter(Boolean);
@@ -2329,7 +2268,7 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                       {(
                         [
                           { id: 'all', label: `All Stems (${shotIds.length + sfxCount})` },
-                          { id: 'voices', label: `Voice Recordings • DX (${shotIds.length})` },
+                          { id: 'voices', label: `Voice Recordings • DX (${shotIds.length} slots)` },
                           { id: 'sfx', label: `Sound Effects & Music • SFX / MX (${sfxCount})` },
                         ] as const
                       ).map((tab) => (
@@ -2353,7 +2292,7 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                     <div className="space-y-3">
                       <div className="flex items-center justify-between border-b border-[#E1D9EC] pb-1.5">
                         <h4 className="font-mono text-xs font-bold uppercase tracking-wider text-[#2D2D30]">
-                          Voice Recordings &amp; Dialogue (DX) — {shotIds.length} Shots
+                          Voice Recordings &amp; Dialogue (DX) — {shotIds.length} Slots
                         </h4>
                       </div>
                       {shotIds.length === 0 && outputs.soundstage.audioFiles.length === 0 ? (
@@ -2362,42 +2301,29 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                         </div>
                       ) : (
                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  {shotIds.map((shotId) => {
-                    const audItem = truthAudioMap.get(shotId);
+                  {shotIds.map((audioId) => {
+                    const audItem = truthAudioMap.get(audioId);
+                    const shotId = audItem?.shotId || audioId;
                     const allCands = audItem?.candidates || [];
                     const langs = Array.from(
                       new Set([
-                        'en',
-                        'ar',
-                        ...allCands.map((c) => (c.language || 'en').toLowerCase()),
+                        ...allCands.map((c) => (c.language || '').toLowerCase()),
                       ])
                     );
-                    const selectedLang = activeAudioLang[shotId] || langs[0] || 'en';
+                    const selectedLang = activeAudioLang[audioId] || langs[0] || '';
                     const cands = allCands.filter(
                       (c) =>
-                        (c.language || 'en').toLowerCase() === selectedLang &&
-                        c.hasAudio !== false &&
-                        Boolean(c.mediaUrl)
+                        (c.language || '').toLowerCase() === selectedLang
                     );
-                    const takeKey = `${shotId}__${selectedLang}`;
-                    const defaultLockedIdx = Math.max(
-                      0,
-                      cands.findIndex((c) => c.approvalStatus === 'locked') !== -1
-                        ? cands.findIndex((c) => c.approvalStatus === 'locked')
-                        : cands.length - 1
-                    );
+                    const takeKey = audioId;
+                    const defaultLockedIdx = defaultTakeIndex(cands);
                     const activeIdx = Math.min(
                       cands.length > 0 ? cands.length - 1 : 0,
                       Math.max(0, activeKfTakeIdx[takeKey] ?? defaultLockedIdx)
                     );
                     const activeCand = cands[activeIdx];
-                    const usedModel = activeCand?.model || 'fish-s2.1-pro-free';
-                    const isActiveLocked =
-                      Boolean(activeCand) &&
-                      (activeCand.approvalStatus === 'locked' ||
-                        (!cands.some((c) => c.approvalStatus === 'locked') &&
-                          activeIdx === cands.length - 1 &&
-                          activeCand.approvalStatus !== 'rejected'));
+                    const usedModel = activeCand?.model || 'Unrecorded model';
+                    const isActiveLocked = isLockedTake(activeCand);
                     const isActiveAccepted =
                       Boolean(activeCand) &&
                       (activeCand.approvalStatus === 'approved' ||
@@ -2406,12 +2332,12 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
 
                     return (
                       <div
-                        key={shotId}
+                        key={audioId}
                         className="flex flex-col justify-between gap-2 rounded-xl border border-[#E1D9EC] bg-white p-3"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="rounded bg-[#2D2D30] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#FFD700]">
-                            {shotId}
+                            {shotId}{audItem?.cueId ? ` / ${audItem.cueId}` : ''}
                           </span>
                           <div className="flex items-center gap-1.5">
                             {activeCand && (
@@ -2473,7 +2399,7 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                                 onClick={() =>
                                   setActiveAudioLang((prev) => ({
                                     ...prev,
-                                    [shotId]: lang,
+                                    [audioId]: lang,
                                   }))
                                 }
                                 className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase transition ${
@@ -2580,7 +2506,7 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                                   }}
                                   className="h-3.5 w-3.5 rounded border-[#2D2D30]/30 accent-emerald-600"
                                 />
-                                <span>{isActiveAccepted ? 'Approved' : 'Rejected'}</span>
+                                <span>{takeApprovalLabel(activeCand)}</span>
                               </label>
                               {activeCand.dbId && (
                                 <button
@@ -2661,16 +2587,9 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                   </div>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                     {sfxItems.map((sfxItem) => {
-                      const cands = sfxItem.candidates.filter(
-                        (c) => c.hasAudio !== false && Boolean(c.mediaUrl)
-                      );
+                      const cands = sfxItem.candidates;
                       const takeKey = sfxItem.id;
-                      const defaultLockedIdx = Math.max(
-                        0,
-                        cands.findIndex((c) => c.approvalStatus === 'locked') !== -1
-                          ? cands.findIndex((c) => c.approvalStatus === 'locked')
-                          : cands.length - 1
-                      );
+                      const defaultLockedIdx = defaultTakeIndex(cands);
                       const activeIdx = Math.min(
                         cands.length > 0 ? cands.length - 1 : 0,
                         Math.max(0, activeKfTakeIdx[takeKey] ?? defaultLockedIdx)
@@ -2678,13 +2597,8 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                       const activeCand = cands[activeIdx];
                       const stemLabel = activeCand?.stemType || 'SFX';
                       const cueName = activeCand?.flowHandle || sfxItem.title.split('•')[1]?.trim() || sfxItem.shotId;
-                      const usedModel = activeCand?.model || 'elevenlabs-sound-effects';
-                      const isActiveLocked =
-                        Boolean(activeCand) &&
-                        (activeCand.approvalStatus === 'locked' ||
-                          (!cands.some((c) => c.approvalStatus === 'locked') &&
-                            activeIdx === cands.length - 1 &&
-                            activeCand.approvalStatus !== 'rejected'));
+                      const usedModel = activeCand?.model || 'Unrecorded model';
+                      const isActiveLocked = isLockedTake(activeCand);
                       const isActiveAccepted =
                         Boolean(activeCand) &&
                         (activeCand.approvalStatus === 'approved' ||
@@ -2825,7 +2739,7 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                                     }}
                                     className="h-3.5 w-3.5 rounded border-[#2D2D30]/30 accent-emerald-600"
                                   />
-                                  <span>{isActiveAccepted ? 'Approved' : 'Rejected'}</span>
+                                  <span>{takeApprovalLabel(activeCand)}</span>
                                 </label>
                                 {activeCand.dbId && (
                                   <button
@@ -3023,7 +2937,7 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                 </div>
                 <div className="rounded-xl border border-[#E1D9EC] bg-[#F7F6FA] p-4">
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-[#2D2D30]/70">
-                    Effective (1st-Try)
+                    Canonical Take Spend
                   </div>
                   <div className="mt-1 font-mono text-2xl font-bold text-[#1E1E1E]">
                     {effectiveCost} {activeUnit}
@@ -3037,7 +2951,7 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                   }`}
                 >
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-[#2D2D30]/70">
-                    Re-gen Waste ({totalRegens} regens)
+                    Non-Canonical Spend ({totalRegens} retries)
                   </div>
                   <div
                     className={`mt-1 font-mono text-2xl font-bold ${
@@ -3153,7 +3067,7 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                           <th className="px-3 py-2 font-mono">Generation ID</th>
                           <th className="px-3 py-2 font-mono">Model</th>
                           <th className="px-3 py-2 font-mono text-right">Regens</th>
-                          <th className="px-3 py-2 font-mono text-right">1st-Try</th>
+                          <th className="px-3 py-2 font-mono text-right">Canonical</th>
                           <th className="px-3 py-2 font-mono text-right">Waste</th>
                           <th className="px-3 py-2 font-mono text-right">Total</th>
                         </tr>
@@ -3291,10 +3205,12 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
         initialLanguage={recordTarget?.language || 'en'}
         pairedScript={outputs.scripts.pairedShots.find((p) => p.shotId === recordTarget?.shotId)}
         dbPromptsByLang={(() => {
-          const item = recordTarget?.shotId ? outputs.truth?.items[`audio:${recordTarget.shotId}`] : undefined;
+          const candidates = Object.values(outputs.truth?.items || {})
+            .filter((it) => it.category === 'audio' && !it.id.startsWith('sfx:') && it.shotId === recordTarget?.shotId)
+            .flatMap((it) => it.candidates);
           const map: Record<string, string> = {};
           const unrecordedSet = new Set<string>();
-          for (const c of item?.candidates || []) {
+          for (const c of candidates) {
             if (c.language && c.prompt) {
               if (c.hasAudio === false) {
                 map[c.language] = c.prompt;

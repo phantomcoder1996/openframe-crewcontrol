@@ -446,7 +446,7 @@ function estimateTotalShots(pDir: string, scripts: string[], prompts: string[], 
   for (const sFile of prioritizedScripts) {
     const full = path.join(scriptsDir, sFile);
     if (!fs.statSync(full).isFile()) continue;
-    const matches = fs.readFileSync(full, 'utf-8').match(/SCENE_\d+_SHOT_\d+/g);
+    const matches = fs.readFileSync(full, 'utf-8').match(/SCENE_\d+[A-Z]*_SHOT_\d+/gi);
     if (matches && matches.length > 0) {
       return new Set(matches).size;
     }
@@ -456,7 +456,7 @@ function estimateTotalShots(pDir: string, scripts: string[], prompts: string[], 
   for (const pName of ['03_keyframe_and_storyboard_prompts.md', '04_cinematographer_video_prompts.md']) {
     const pMatch = prompts.find((p) => p.includes(pName.replace(/\.md$/, '')) || p === pName);
     if (pMatch) {
-      const matches = fs.readFileSync(path.join(promptsDir, pMatch), 'utf-8').match(/SCENE_\d+_SHOT_\d+/g);
+      const matches = fs.readFileSync(path.join(promptsDir, pMatch), 'utf-8').match(/SCENE_\d+[A-Z]*_SHOT_\d+/gi);
       if (matches && matches.length > 0) {
         return new Set(matches).size;
       }
@@ -540,12 +540,12 @@ export function discoverProjects(workdir: string): ProjectSummary[] {
     const keyframeFiles = listFilesRecursive(path.join(assetsDir, 'keyframes'), IMG_EXTS);
     const frame0Set = new Set(
       keyframeFiles
-        .map((f) => path.basename(f).match(/^(SCENE_\d+_SHOT_\d+)_frame_0(?:(?:__|_|-)[^.]+)?\./i)?.[1]?.toUpperCase())
+        .map((f) => path.basename(f).match(/^(SCENE_\d+[A-Z]*_SHOT_\d+)_frame_0(?:(?:__|_|-)[^.]+)?\./i)?.[1]?.toUpperCase())
         .filter((x): x is string => Boolean(x))
     );
     const frameNSet = new Set(
       keyframeFiles
-        .map((f) => path.basename(f).match(/^(SCENE_\d+_SHOT_\d+)_frame_N(?:(?:__|_|-)[^.]+)?\./i)?.[1]?.toUpperCase())
+        .map((f) => path.basename(f).match(/^(SCENE_\d+[A-Z]*_SHOT_\d+)_frame_N(?:(?:__|_|-)[^.]+)?\./i)?.[1]?.toUpperCase())
         .filter((x): x is string => Boolean(x))
     );
     const frame0Count = frame0Set.size;
@@ -561,7 +561,7 @@ export function discoverProjects(workdir: string): ProjectSummary[] {
     let requiredFN = totalShots;
     let openSignalsCount = 0;
     const truthFile = path.join(pDir, 'STUDIO_TRUTH.json');
-    if (fs.existsSync(truthFile)) {
+    if (!fs.existsSync(path.join(pDir, 'movie_memory.db')) && fs.existsSync(truthFile)) {
       try {
         const rawTruth = JSON.parse(fs.readFileSync(truthFile, 'utf-8')) as {
           items?: Record<string, { category?: string; conditioningMode?: string }>;
@@ -668,6 +668,49 @@ export function discoverProjects(workdir: string): ProjectSummary[] {
         },
       },
     });
+    if (fs.existsSync(path.join(pDir, 'movie_memory.db'))) {
+      const outputs = loadProjectOutputs(workdir, name);
+      const summary = projects[projects.length - 1];
+      const truth = outputs.truth;
+      if (!truth) throw new Error(`Missing database snapshot for ${name}`);
+      const items = Object.values(truth.items);
+      const canonical = (item: typeof items[number]) => item.candidates.some((c) => c.isCanonical && c.mediaUrl);
+      const videos = items.filter((it) => it.category === 'video');
+      const imageRequired = (side: 'F0' | 'FN') => outputs.videoPrompts.filter((v) =>
+        side === 'F0'
+          ? v.conditioningMode === 'start_end_frames' || v.conditioningMode === 'start_frame_only'
+          : v.conditioningMode === 'start_end_frames'
+      );
+      const completeFrames = (side: 'F0' | 'FN') => imageRequired(side).filter((v) =>
+        truth.items[`kf:${v.shotId}:${side}`]?.candidates.some((c) => c.isCanonical && c.mediaUrl)
+      ).length;
+      const plates = items.filter((it) => it.dbAssetId && it.assetCategory !== 'voice');
+      const voices = items.filter((it) => it.category === 'audio' && !it.id.startsWith('sfx:'));
+      const unknownModes = outputs.videoPrompts.filter((v) => v.conditioningMode === 'unknown').length;
+      summary.stages.stage2Plates = { done: plates.length > 0 && plates.every(canonical), label: 'Asset Plates', count: plates.filter(canonical).length, total: plates.length };
+      summary.stages.stage3Keyframes = {
+        done: !unknownModes && completeFrames('F0') === imageRequired('F0').length && completeFrames('FN') === imageRequired('FN').length,
+        label: unknownModes ? `Keyframes (${unknownModes} unknown modes)` : 'Keyframes (F0/FN)', frame0: completeFrames('F0'), frameN: completeFrames('FN'),
+        totalShots: outputs.keyframes.length, requiredF0: imageRequired('F0').length, requiredFN: imageRequired('FN').length,
+      };
+      summary.stages.stage4Video = { done: videos.length > 0 && videos.filter(canonical).length === outputs.videoPrompts.length, label: 'Video Clips', count: videos.filter(canonical).length, total: outputs.videoPrompts.length };
+      summary.stages.stage5Audio = { done: voices.length > 0 && voices.every(canonical), label: 'Dialogue Slots', count: voices.filter(canonical).length, total: voices.length };
+      summary.stageCredits = outputs.credits.stages;
+      summary.totalCredits = Object.values(outputs.credits.stages).reduce((a, b) => a + b, 0);
+      summary.wasteCredits = Object.values(outputs.credits.details || {}).reduce((a, b) => a + (b.wastedCredits || 0), 0);
+      summary.totalRegens = Object.values(outputs.credits.details || {}).reduce((a, b) => a + b.regens, 0);
+      summary.openSignalsCount = truth.pendingSignals.filter((s) => s.status === 'open').length;
+      const kf = summary.stages.stage3Keyframes;
+      const kfTotal = (kf.requiredF0 || 0) + (kf.requiredFN || 0);
+      const ratio = (count: number, total: number) => total ? count / total : 0;
+      summary.overallPercent = Math.round(100 / 5 * (
+        Number(summary.stages.stage1Script.done) +
+        ratio(summary.stages.stage2Plates.count, summary.stages.stage2Plates.total) +
+        (unknownModes ? 0 : kfTotal ? (kf.frame0 + kf.frameN) / kfTotal : 1) +
+        ratio(summary.stages.stage4Video.count, summary.stages.stage4Video.total) +
+        ratio(summary.stages.stage5Audio.count, summary.stages.stage5Audio.total)
+      ));
+    }
   }
 
   const sorted = projects.sort((a, b) => b.overallPercent - a.overallPercent || a.name.localeCompare(b.name));
@@ -696,7 +739,7 @@ function parseProseSceneScript(raw: string): ScriptShot[] {
 
   for (const line of lines) {
     const trimmed = line.trim();
-    const sceneMatch = trimmed.match(/^(Scene\s+\d+\s*:.*|المشهد\s+[^\s:]+\s*:.*)$/i);
+    const sceneMatch = trimmed.match(/^(Scene\s+\d+[A-Z]*\s*:.*|المشهد\s+[^\s:]+\s*:.*)$/i);
     if (sceneMatch) {
       if (current) scenes.push(current);
       sceneIndex += 1;
@@ -748,7 +791,7 @@ function parseProseSceneScript(raw: string): ScriptShot[] {
 
 function parseScriptFile(raw: string): ScriptShot[] {
   if (!raw.trim()) return [];
-  if (!/\[SCENE_\d+_SHOT_\d+/i.test(raw)) {
+  if (!/\[SCENE_\d+[A-Z]*_SHOT_\d+/i.test(raw)) {
     return parseProseSceneScript(raw);
   }
 
@@ -760,14 +803,15 @@ function parseScriptFile(raw: string): ScriptShot[] {
 
   for (const line of lines) {
     const trimmed = line.trim();
-    const sceneMatch = trimmed.match(/^(Scene\s+\d+:.+|المشهد\s+.+)$/i);
+    const sceneMatch = trimmed.match(/^(Scene\s+\d+[A-Z]*:.+|المشهد\s+.+)$/i);
     if (sceneMatch) {
       currentScene = sceneMatch[1].trim();
+      mode = 'none';
       continue;
     }
 
     const shotMatch = trimmed.match(
-      /^\[(SCENE_\d+_SHOT_\d+)\s*\|\s*Duration:\s*([^|\]]+)\|\s*Spoken:\s*([^\]]+)\]/i
+      /^\[(SCENE_\d+[A-Z]*_SHOT_\d+)\s*\|\s*(?:Duration|Target):\s*([^|]+?)(?:\|\s*(?:Spoken:\s*)?(.*))?\]$/i
     );
     if (shotMatch) {
       if (current) shots.push(current);
@@ -775,7 +819,7 @@ function parseScriptFile(raw: string): ScriptShot[] {
         shotId: shotMatch[1].trim().toUpperCase(),
         sceneTitle: currentScene,
         duration: shotMatch[2].trim(),
-        spokenDuration: shotMatch[3].trim(),
+        spokenDuration: shotMatch[3]?.trim() || '',
         visual: '',
         speaker: '',
         tone: '',
@@ -894,7 +938,7 @@ export function parseKeyframesMarkdown(raw: string): Map<string, Partial<Keyfram
 
   // 1. Parse Quick-Batch 14-Shot Storyboard Prompts if present (e.g. DayInTheLifeArchive/v1)
   const storyboardMatches = raw.matchAll(
-    /^\d+\.\s+\*\*`(SCENE_\d+_SHOT_\d+)`[^*]*\*\*\s*(.+)$/gm
+    /^\d+\.\s+\*\*`(SCENE_\d+[A-Z]*_SHOT_\d+)`[^*]*\*\*\s*(.+)$/gm
   );
   for (const m of storyboardMatches) {
     const shotId = m[1].toUpperCase();
@@ -904,10 +948,10 @@ export function parseKeyframesMarkdown(raw: string): Map<string, Partial<Keyfram
   }
 
   // 2. Parse per-shot Frame 0 / Frame N sections (both v2 `### 1. `SCENE_...`` and v1 `#### Shot 1: `SCENE_...``)
-  const sections = raw.split(/\r?\n(?=(?:###\s+\d+\.|####\s+Shot\s+\d+:)\s+`SCENE_\d+_SHOT_\d+`)/);
+  const sections = raw.split(/\r?\n(?=(?:###\s+\d+\.|####\s+Shot\s+\d+:)\s+`SCENE_\d+[A-Z]*_SHOT_\d+`)/);
   for (const sec of sections) {
     const headerMatch = sec.match(
-      /^(?:###\s+\d+\.|####\s+Shot\s+\d+:)\s+`(SCENE_\d+_SHOT_\d+)`(?:\s*\(([^)]+)\))?/
+      /^(?:###\s+\d+\.|####\s+Shot\s+\d+:)\s+`(SCENE_\d+[A-Z]*_SHOT_\d+)`(?:\s*\(([^)]+)\))?/
     );
     if (!headerMatch) continue;
     const shotId = headerMatch[1].toUpperCase();
@@ -915,8 +959,8 @@ export function parseKeyframesMarkdown(raw: string): Map<string, Partial<Keyfram
     const duration = metaStr.match(/Duration:\s*`?([^|`)]+)`?/i)?.[1]?.trim();
     const sceneIndex = metaStr.match(/Scene Index:\s*`?(\d+)`?/i)?.[1]?.trim();
 
-    const frame0SplitIdx = sec.search(/\r?\n#{4,5}\s+(?:Pass 3A\b|`SCENE_\d+_SHOT_\d+`\s*—\s*Start Frame)/i);
-    const frameNSplitIdx = sec.search(/\r?\n#{4,5}\s+(?:Pass 3B\b|`SCENE_\d+_SHOT_\d+`\s*—\s*End Frame)/i);
+    const frame0SplitIdx = sec.search(/\r?\n#{4,5}\s+(?:Pass 3A\b|`SCENE_\d+[A-Z]*_SHOT_\d+`\s*—\s*Start Frame)/i);
+    const frameNSplitIdx = sec.search(/\r?\n#{4,5}\s+(?:Pass 3B\b|`SCENE_\d+[A-Z]*_SHOT_\d+`\s*—\s*End Frame)/i);
 
     let frame0Sub = '';
     let frameNSub = '';
@@ -955,13 +999,13 @@ export function parseKeyframesMarkdown(raw: string): Map<string, Partial<Keyfram
 function parseVideoPromptsMarkdown(raw: string, videos: MediaFile[]): VideoPromptItem[] {
   if (!raw.trim()) return [];
   const items: VideoPromptItem[] = [];
-  const sections = raw.split(/\r?\n(?=###\s+(?:\d+\.\s+)?`SCENE_\d+_SHOT_\d+`)/);
+  const sections = raw.split(/\r?\n(?=###\s+(?:\d+\.\s+)?`SCENE_\d+[A-Z]*_SHOT_\d+`)/);
 
   for (const sec of sections) {
     // Format A (v2): ### 1. `SCENE_01_SHOT_01` (`Veo 3.1 - Lite` | Flow: `8s`, Trim to `6.5s` | Join: ...)
-    const v2Header = sec.match(/^###\s+\d+\.\s+`(SCENE_\d+_SHOT_\d+)`\s*\(([^)]+)\)/);
+    const v2Header = sec.match(/^###\s+\d+\.\s+`(SCENE_\d+[A-Z]*_SHOT_\d+)`\s*\(([^)]+)\)/);
     // Format B (v1): ### `SCENE_01_SHOT_01` — Title (`9:00 AM`)
-    const v1Header = sec.match(/^###\s+`(SCENE_\d+_SHOT_\d+)`\s*(?:—|-)\s*([^\r\n]+)/);
+    const v1Header = sec.match(/^###\s+`(SCENE_\d+[A-Z]*_SHOT_\d+)`\s*(?:—|-)\s*([^\r\n]+)/);
 
     if (!v2Header && !v1Header) continue;
 
@@ -1241,7 +1285,7 @@ export function loadProjectOutputs(workdir: string, projectName: string): Projec
   // Build KeyframePair map from scripts (shot-level), keyframe markdown, video prompts, and rendered files
   const kfMap = new Map<string, KeyframePair>();
   for (const id of scriptShotIds) {
-    if (/^SCENE_\d+_SHOT_\d+$/i.test(id)) {
+    if (/^SCENE_\d+[A-Z]*_SHOT_\d+$/i.test(id)) {
       kfMap.set(id, { shotId: id });
     }
   }
@@ -1254,8 +1298,8 @@ export function loadProjectOutputs(workdir: string, projectName: string): Projec
     }
   }
   for (const kf of keyframeFiles) {
-    const m = kf.name.match(/^(SCENE_\d+_SHOT_\d+)_frame_(0|N)(?:(?:__|_|-)[^.]+)?\./i);
-    const fallbackShot = kf.name.match(/(SCENE_\d+_SHOT_\d+)/i)?.[1]?.toUpperCase();
+    const m = kf.name.match(/^(SCENE_\d+[A-Z]*_SHOT_\d+)_frame_(0|N)(?:(?:__|_|-)[^.]+)?\./i);
+    const fallbackShot = kf.name.match(/(SCENE_\d+[A-Z]*_SHOT_\d+)/i)?.[1]?.toUpperCase();
     const shotId = m ? m[1].toUpperCase() : fallbackShot || kf.name.replace(/\.[^.]+$/, '');
     const pair = kfMap.get(shotId) || { shotId };
     if (m && m[2].toUpperCase() === 'N') {
@@ -1329,7 +1373,7 @@ function inferDefaultVideoCredits(videoMd: string, videoPrompts?: VideoPromptIte
       const costMatch = cols[4].match(/(\d+)\s*credits?/i);
       if (!costMatch) continue;
       const cost = Number(costMatch[1]);
-      const shotMatches = shotsCol.match(/SCENE_\d+_SHOT_\d+/gi);
+      const shotMatches = shotsCol.match(/SCENE_\d+[A-Z]*_SHOT_\d+/gi);
       if (shotMatches) {
         for (const s of shotMatches) {
           generations[`video:${s.toUpperCase()}`] = cost;
@@ -1362,8 +1406,8 @@ export function loadProjectCredits(
       videoModelByShot.set(`video:${vp.shotId}`, vp.model);
     }
   } else if (videoMd) {
-    for (const sec of videoMd.split(/\r?\n(?=###\s+(?:\d+\.\s+)?`SCENE_\d+_SHOT_\d+`)/)) {
-      const m = sec.match(/^###\s+(?:\d+\.\s+)?`(SCENE_\d+_SHOT_\d+)`/i);
+    for (const sec of videoMd.split(/\r?\n(?=###\s+(?:\d+\.\s+)?`SCENE_\d+[A-Z]*_SHOT_\d+`)/)) {
+      const m = sec.match(/^###\s+(?:\d+\.\s+)?`(SCENE_\d+[A-Z]*_SHOT_\d+)`/i);
       if (!m) continue;
       const flowModel = sec.match(/-\s*model:\s*"([^"]+)"/i)?.[1];
       const headerModel = sec.match(/`((?:Veo|Omni)[^`]+)`/i)?.[1];
