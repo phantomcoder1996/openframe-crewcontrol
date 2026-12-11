@@ -74,6 +74,8 @@ export interface TruthCandidate {
   credits?: number;
   language?: string;
   stemType?: string;
+  cueId?: string;
+  isCanonical?: boolean;
   prompt?: string;
   approvalStatus?: 'pending' | 'approved' | 'locked' | 'rejected';
   createdAt: string;
@@ -84,6 +86,7 @@ export interface TruthItem {
   id: string;
   category: 'scene' | 'asset' | 'prop' | 'keyframe' | 'video' | 'audio';
   shotId?: string;
+  dbAssetId?: string;
   title: string;
   ownerAgent: AgentId;
   status: TruthStatus;
