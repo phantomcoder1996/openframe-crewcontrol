@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { defaultTakeIndex, isLockedTake, keyframeRequirement, takeApprovalLabel } from '../takes';
 import {
   BookOpen,
   Check,
@@ -46,65 +47,6 @@ export type TabKey =
   | 'costs'
   | 'truth';
 
-
-interface CreditBadgeInputProps {
-  value: number;
-  onChange: (next: number) => void;
-  label?: string;
-  compact?: boolean;
-}
-
-const CreditBadgeInput: React.FC<CreditBadgeInputProps> = ({
-  value,
-  onChange,
-  label,
-  compact = false,
-}) => {
-  const [draft, setDraft] = useState(String(value));
-
-  useEffect(() => {
-    setDraft(String(value));
-  }, [value]);
-
-  const commit = () => {
-    const parsed = Math.max(0, Math.round(Number(draft) || 0));
-    setDraft(String(parsed));
-    if (parsed !== value) {
-      onChange(parsed);
-    }
-  };
-
-  return (
-    <label
-      className={`inline-flex items-center gap-1 rounded-lg border border-[#E1D9EC] bg-white font-mono text-[#1E1E1E] shadow-sm ${
-        compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2 py-1 text-[11px]'
-      }`}
-      onClick={(e) => e.stopPropagation()}
-      title="Edit credits used"
-    >
-      <Coins className={`${compact ? 'h-2.5 w-2.5' : 'h-3 w-3'} text-[#D4AF37]`} />
-      {label && <span className="text-[#2D2D30]/70">{label}</span>}
-      <input
-        type="number"
-        min={0}
-        step={1}
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={commit}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') {
-            commit();
-            (e.currentTarget as HTMLInputElement).blur();
-          }
-        }}
-        className={`bg-transparent text-right font-semibold text-[#1E1E1E] focus:outline-none ${
-          compact ? 'w-10 text-[10px]' : 'w-12 text-[11px]'
-        }`}
-      />
-      <span className="text-[#2D2D30]/60">cr</span>
-    </label>
-  );
-};
 
 const STUDIO_MODELS = [
   'Veo 3.1 - Lite',
@@ -404,7 +346,7 @@ const AudioRecordModal: React.FC<AudioRecordModalProps> = ({
   onSaved,
 }) => {
   const [language, setLanguage] = useState(initialLanguage || 'en');
-  const [customLang, setCustomLang] = useState('');
+  const [customLang] = useState('');
   const [recording, setRecording] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
@@ -849,6 +791,9 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
   const activeDoc = docOptions.find((d) => d.name === openDocName);
 
   const renderedKeyframeCount = outputs.keyframes.filter((k) => k.frame0 || k.frameN).length;
+  const pendingPlates = Object.values(outputs.truth?.items || {}).filter((item) =>
+    (item.category === 'asset' || item.category === 'prop') && item.assetCategory !== 'voice' &&
+    !item.approvedUri && !item.candidates.some((candidate) => candidate.mediaUrl));
 
   const tabs: { key: TabKey; label: string; icon: React.ReactNode; badge?: string | number }[] = [
     {
@@ -861,7 +806,7 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
       key: 'plates',
       label: 'Stage 2 Asset Plates',
       icon: <Layers className="h-4 w-4" />,
-      badge: outputs.plates.length,
+      badge: pendingPlates.length ? `${outputs.plates.length}/${outputs.plates.length + pendingPlates.length}` : outputs.plates.length,
     },
     {
       key: 'keyframes',
@@ -884,9 +829,9 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
       icon: <Music className="h-4 w-4" />,
       badge: (() => {
         const truthSoundCount = Object.values(outputs.truth?.items || {}).filter(
-          (it) => (it.category === 'audio' || it.id.startsWith('sfx:')) && it.candidates.some((c) => c.hasAudio !== false && Boolean(c.mediaUrl))
+          (it) => it.category === 'audio' || it.id.startsWith('sfx:')
         ).length;
-        return Math.max(truthSoundCount, outputs.soundstage.audioFiles.length, outputs.soundstage.cues.length);
+        return truthSoundCount;
       })(),
     },
     {
@@ -914,14 +859,15 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
     JSON.stringify(
       {
         type: 'video',
-        model: activeCand?.model || vp.model,
-        duration: vp.flowDuration ?? 8,
+        model: activeCand ? activeCand.model : vp.model,
+        duration: vp.flowDuration ?? (Number.parseFloat(vp.duration) || undefined),
         ...(vp.resolution ? { resolution: vp.resolution } : {}),
-        ...(vp.firstFrame ? { first_frame: vp.firstFrame } : {}),
-        ...(vp.lastFrame ? { last_frame: vp.lastFrame } : {}),
-        ...(vp.referenceImages?.length ? { reference_images: vp.referenceImages } : {}),
+        ...((activeCand?.dbId ? activeCand.firstFrame : vp.firstFrame) ? { first_frame: activeCand?.dbId ? activeCand.firstFrame : vp.firstFrame } : {}),
+        ...((activeCand?.dbId ? activeCand.lastFrame : vp.lastFrame) ? { last_frame: activeCand?.dbId ? activeCand.lastFrame : vp.lastFrame } : {}),
+        ...((activeCand?.dbId ? activeCand.referenceImages : vp.referenceImages)?.length
+          ? { reference_images: activeCand?.dbId ? activeCand.referenceImages : vp.referenceImages } : {}),
         ...(vp.onScreenText !== undefined ? { on_screen_text: vp.onScreenText } : {}),
-        prompt: activeCand?.prompt || vp.flowPrompt || vp.fullPrompt,
+        prompt: activeCand ? activeCand.prompt || '' : vp.flowPrompt || vp.fullPrompt,
       },
       null,
       2
@@ -932,12 +878,11 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
     frame: '0' | 'N',
     activeCand?: TruthCandidate
   ) => {
-    const prompt =
-      activeCand?.prompt ||
+    const prompt = activeCand ? activeCand.prompt || '' :
       (frame === '0'
         ? kf.frame0FlowPrompt || kf.frame0Prompt || ''
         : kf.frameNFlowPrompt || kf.frameNPrompt || '');
-    const refs = frame === '0' ? kf.frame0Refs : kf.frameNRefs;
+    const refs = activeCand?.dbId ? activeCand.referenceImages : frame === '0' ? kf.frame0Refs : kf.frameNRefs;
     return JSON.stringify(
       {
         type: 'image',
@@ -1104,6 +1049,24 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
 
       {/* Tab Content */}
       <div className="p-5">
+        {outputs.consistency && (
+          <details className="mb-4 rounded-lg border border-[#E1D9EC] bg-[#F7F6FA] p-3 text-xs text-[#2D2D30]">
+            <summary className="cursor-pointer font-semibold">
+              Database audit: {outputs.consistency.errors} errors, {outputs.consistency.warnings} provenance warnings
+            </summary>
+            <p className="mt-2">
+              Takes are grouped by shot and frame role; dialogue and sound cues additionally use stem, language and cue ID.
+              Canonical means the highest locked take, otherwise the highest approved take with media. Pending and rejected takes stay in history.
+            </p>
+            <ul className="mt-2 max-h-48 space-y-1 overflow-y-auto">
+              {outputs.consistency.issues.map((issue) => (
+                <li key={`${issue.table}:${issue.id}:${issue.code}`}>
+                  {issue.table} #{issue.id} ({issue.slot_key}): {issue.message}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
         {/* TAB 1: Script & Dual-Audio Sync */}
         {activeTab === 'script' && (
           <div className="space-y-3">
@@ -1227,6 +1190,13 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
         {/* TAB 2: Stage 2 Asset Plates */}
         {activeTab === 'plates' && (
           <div className="space-y-4">
+            {pendingPlates.map((item) => (
+              <div key={item.id} className="min-w-0 rounded-xl border border-dashed border-[#E1D9EC] bg-[#F7F6FA] p-4 text-xs text-[#2D2D30]/70">
+                <h4 className="break-words font-mono font-semibold">{item.title}</h4>
+                <p className="mt-1">Pending plate — no media recorded.</p>
+                {item.humanNote && <p className="mt-1 break-words">{item.humanNote}</p>}
+              </div>
+            ))}
             {outputs.plates.length === 0 ? (
               <div className="rounded-xl border border-dashed border-[#E1D9EC] bg-[#F7F6FA] p-8 text-center text-xs text-[#2D2D30]/70">
                 No Stage 2 asset plates rendered in <code className="font-mono">assets/</code> or{' '}
@@ -1247,7 +1217,10 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                       .replace(/(?:__|_)((?:take|opt|v)\d+)$/i, '')
                       .toLowerCase()
                       .replace(/[^a-z0-9_]+/g, '_');
-                    const itemId = slug.startsWith('prop_') ? `prop:${slug}` : `asset:${slug}`;
+                    const dbItem = Object.values(outputs.truth?.items || {}).find(
+                      (it) => it.dbAssetId && it.candidates.some((c) => c.mediaUrl === plate.url)
+                    );
+                    const itemId = dbItem?.id || (slug.startsWith('prop_') ? `prop:${slug}` : `asset:${slug}`);
                     const existing = grouped.get(itemId);
                     if (!existing) {
                       grouped.set(itemId, { itemId, primary: plate, takes: [plate] });
@@ -1259,28 +1232,21 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                   return Array.from(grouped.values()).map(({ itemId, primary, takes }) => {
                     const truthItem = outputs.truth?.items[itemId];
                     const cands = truthItem?.candidates || [];
-                    const defaultLockedIdx = Math.max(
-                      0,
-                      cands.findIndex((c) => c.localUri === truthItem?.approvedUri) !== -1
-                        ? cands.findIndex((c) => c.localUri === truthItem?.approvedUri)
-                        : cands.length - 1
-                    );
+                    const defaultLockedIdx = defaultTakeIndex(cands);
                     const activeIdx = Math.min(
                       cands.length > 0 ? cands.length - 1 : 0,
                       Math.max(0, activeKfTakeIdx[itemId] ?? defaultLockedIdx)
                     );
                     const activeCand = cands[activeIdx];
-                    const displayUrl = activeCand?.mediaUrl || primary.url;
+                    const displayUrl = activeCand ? activeCand.mediaUrl : primary.url;
                     const displayName = activeCand
                       ? activeCand.localUri.split('/').pop() || primary.name
                       : primary.name;
-                    const usedModel = activeCand?.model || 'nano-banana-pro';
-                    const assetId = truthItem?.title || itemId.replace(/^(asset|prop):/, '');
-                    const isLocked =
-                      truthItem?.status === 'locked' &&
-                      (!activeCand || truthItem.approvedUri === activeCand.localUri);
+                    const usedModel = activeCand?.model || 'Unrecorded model';
+                    const assetId = truthItem?.dbAssetId || truthItem?.title || itemId.replace(/^(asset|prop):/, '');
+                    const isLocked = activeCand ? isLockedTake(activeCand) : truthItem?.status === 'locked';
                     const isAccepted =
-                      truthItem?.status === 'approved' || truthItem?.status === 'locked';
+                      activeCand ? activeCand.approvalStatus === 'approved' || isLocked : truthItem?.status === 'approved' || isLocked;
 
                     return (
                       <div
@@ -1290,14 +1256,14 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                         <div className="relative bg-white">
                           <button
                             type="button"
-                            onClick={() => openLightbox(plateGallery, displayUrl)}
+                            onClick={() => { if (displayUrl) openLightbox(plateGallery, displayUrl); }}
                             className="aspect-square w-full overflow-hidden bg-white"
                           >
-                            <img
+                            {displayUrl ? <img
                               src={displayUrl}
                               alt={displayName}
                               className="h-full w-full object-contain p-2 transition group-hover:scale-105"
-                            />
+                            /> : <span className="text-xs text-[#2D2D30]/70">No media recorded for this take.</span>}
                           </button>
                           {cands.length > 1 && (
                             <>
@@ -1366,7 +1332,7 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                                   }}
                                   className="h-3.5 w-3.5 rounded border-[#2D2D30]/30 accent-emerald-600"
                                 />
-                                <span>{isAccepted ? 'Approved' : 'Rejected'}</span>
+                                <span>{activeCand ? takeApprovalLabel(activeCand) : isAccepted ? 'Approved' : 'Pending'}</span>
                               </label>
                               <button
                                 type="button"
@@ -1465,237 +1431,212 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
           </div>
         )}
 
-        {/* TAB 3: Stage 3 Keyframes (Frame 0 -> Frame N) */}
-        {activeTab === 'keyframes' && (
-          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-            {(() => {
-              const keyframeShots = outputs.keyframes.filter((kf) => {
-                const vidTruth = outputs.truth?.items[`video:${kf.shotId}`];
-                const condMode: VideoConditioningMode =
-                  vidTruth?.conditioningMode ||
-                  outputs.videoPrompts.find((v) => v.shotId === kf.shotId)?.conditioningMode ||
-                  'start_end_frames';
-                const f0Truth = outputs.truth?.items[`kf:${kf.shotId}:F0`];
-                const fnTruth = outputs.truth?.items[`kf:${kf.shotId}:FN`];
-                const hasF0 = Boolean(kf.frame0 || kf.frame0Prompt || kf.frame0FlowPrompt || (f0Truth?.candidates?.length ?? 0) > 0);
-                const hasFN = Boolean(kf.frameN || kf.frameNPrompt || kf.frameNFlowPrompt || (fnTruth?.candidates?.length ?? 0) > 0);
-                return condMode !== 'reference_images' && (hasF0 || hasFN);
-              });
-              if (keyframeShots.length === 0) {
-                return (
-                  <div className="col-span-full rounded-xl border border-dashed border-[#E1D9EC] bg-[#F7F6FA] p-8 text-center text-xs text-[#2D2D30]/70">
-                    No keyframe images or prompts found for this project.
-                  </div>
-                );
-              }
-              return keyframeShots.map((kf) => {
-                const sbKey = `${kf.shotId}_sb`;
-                const vidTruth = outputs.truth?.items[`video:${kf.shotId}`];
-                const condMode: VideoConditioningMode =
-                  vidTruth?.conditioningMode ||
-                  outputs.videoPrompts.find((v) => v.shotId === kf.shotId)?.conditioningMode ||
-                  'start_end_frames';
-                const f0Truth = outputs.truth?.items[`kf:${kf.shotId}:F0`];
-                const fnTruth = outputs.truth?.items[`kf:${kf.shotId}:FN`];
-                const slots = (
-                  [
-                    {
-                      side: '0' as const,
-                      label: 'Frame 0 (Start)',
-                      media: kf.frame0,
-                      flowPrompt: kf.frame0FlowPrompt,
-                      fullPrompt: kf.frame0Prompt,
-                      refs: kf.frame0Refs,
-                      truth: f0Truth,
-                    },
-                    {
-                      side: 'N' as const,
-                      label: 'Frame N (End)',
-                      media: kf.frameN,
-                      flowPrompt: kf.frameNFlowPrompt,
-                      fullPrompt: kf.frameNPrompt,
-                      refs: kf.frameNRefs,
-                      truth: fnTruth,
-                    },
-                  ] as const
-                ).filter((slot) =>
-                  Boolean(
-                    slot.media ||
-                      slot.flowPrompt ||
-                      slot.fullPrompt ||
-                      (slot.truth?.candidates?.length ?? 0) > 0
-                  )
-                );
-
-                return (
-                  <div
-                    key={kf.shotId}
-                    className="rounded-xl border border-[#E1D9EC] bg-[#F7F6FA] p-4"
-                  >
-                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="rounded-md bg-[#2D2D30] px-2.5 py-0.5 font-mono text-xs font-semibold text-[#FFD700]">
-                          {kf.shotId}
-                        </span>
-                        {kf.duration && (
-                          <span className="rounded-full border border-[#E1D9EC] bg-white px-2 py-0.5 font-mono text-[10px] font-medium text-[#2D2D30]">
-                            {kf.duration}
-                          </span>
-                        )}
-                        <span className="rounded-full bg-[#E1D9EC]/70 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#2D2D30]">
-                          {CONDITIONING_MODE_LABELS[condMode]}
-                        </span>
-                      </div>
+          {/* TAB 3: Stage 3 Keyframes (Frame 0 -> Frame N) */}
+          {activeTab === 'keyframes' && (
+            <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+              {(() => {
+                const keyframeShots = outputs.keyframes;
+                if (keyframeShots.length === 0) {
+                  return (
+                    <div className="col-span-full rounded-xl border border-dashed border-[#E1D9EC] bg-[#F7F6FA] p-8 text-center text-xs text-[#2D2D30]/70">
+                      No shots recorded for this project.
                     </div>
+                  );
+                }
+                return keyframeShots.map((kf) => {
+                  const sbKey = `${kf.shotId}_sb`;
+                  const vidTruth = outputs.truth?.items[`video:${kf.shotId}`];
+                  const condMode: VideoConditioningMode =
+                    vidTruth?.conditioningMode ||
+                    outputs.videoPrompts.find((v) => v.shotId === kf.shotId)?.conditioningMode ||
+                    'unknown';
+                  const f0Truth = outputs.truth?.items[`kf:${kf.shotId}:F0`];
+                  const fnTruth = outputs.truth?.items[`kf:${kf.shotId}:FN`];
+                  const slots =
+                    [
+                      {
+                        side: '0' as const,
+                        label: 'Frame 0 (Start)',
+                        media: kf.frame0,
+                        flowPrompt: kf.frame0FlowPrompt,
+                        fullPrompt: kf.frame0Prompt,
+                        refs: kf.frame0Refs,
+                        truth: f0Truth,
+                      },
+                      {
+                        side: 'N' as const,
+                        label: 'Frame N (End)',
+                        media: kf.frameN,
+                        flowPrompt: kf.frameNFlowPrompt,
+                        fullPrompt: kf.frameNPrompt,
+                        refs: kf.frameNRefs,
+                        truth: fnTruth,
+                      },
+                    ] as const;
 
-                    <div className={`grid grid-cols-1 gap-3 ${slots.length > 1 ? 'sm:grid-cols-2' : ''}`}>
-                      {slots.map((slot) => {
-                        const expandKey = `${kf.shotId}_F${slot.side}`;
-                        const isExpanded = Boolean(expandedKfPrompts[expandKey]);
-                        const copyBtnId = `kf_copy_${expandKey}`;
-                        const jsonBtnId = `kf_json_${expandKey}`;
-                        const kfTruth = slot.truth;
-                        const cands = kfTruth?.candidates || [];
-                        const defaultLockedIdx = Math.max(
-                          0,
-                          cands.findIndex((c) => c.approvalStatus === 'locked') !== -1
-                            ? cands.findIndex((c) => c.approvalStatus === 'locked')
-                            : cands.length - 1
-                        );
-                        const activeIdx = Math.min(
-                          cands.length > 0 ? cands.length - 1 : 0,
-                          Math.max(0, activeKfTakeIdx[expandKey] ?? defaultLockedIdx)
-                        );
-                        const activeCand = cands[activeIdx];
-                        const hasAnyPrompt = Boolean(
-                          activeCand?.prompt || slot.flowPrompt || slot.fullPrompt
-                        );
-                        const copyTarget =
-                          activeCand?.prompt || slot.flowPrompt || slot.fullPrompt || '';
-                        const displayMediaUrl = activeCand?.mediaUrl || slot.media?.url;
-                        const usedModel = activeCand?.model || 'nano-banana-pro';
-                        const isActiveLocked =
-                          Boolean(activeCand) &&
-                          (activeCand.approvalStatus === 'locked' ||
-                            (!cands.some((c) => c.approvalStatus === 'locked') &&
-                              activeIdx === cands.length - 1 &&
-                              activeCand.approvalStatus !== 'rejected'));
-                        const isActiveAccepted =
-                          Boolean(activeCand) &&
-                          (activeCand.approvalStatus === 'approved' ||
-                            activeCand.approvalStatus === 'locked' ||
-                            isActiveLocked);
+                  return (
+                    <div
+                      key={kf.shotId}
+                      data-keyframe-shot={kf.shotId}
+                      className="min-w-0 rounded-xl border border-[#E1D9EC] bg-[#F7F6FA] p-4"
+                    >
+                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                        <div className="grid w-full min-w-0 grid-cols-2 items-center gap-2">
+                          <span title={kf.shotId} className="col-span-2 min-w-0 truncate rounded-md bg-[#2D2D30] px-2.5 py-0.5 font-mono text-xs font-semibold text-[#FFD700]">
+                            {kf.shotId}
+                          </span>
+                          <span title={kf.duration || 'Duration unrecorded'} className="min-w-0 truncate rounded-full border border-[#E1D9EC] bg-white px-2 py-0.5 font-mono text-[10px] font-medium text-[#2D2D30]">
+                            {kf.duration || 'Duration unrecorded'}
+                          </span>
+                          <span title={CONDITIONING_MODE_LABELS[condMode]} className="min-w-0 truncate rounded-full bg-[#E1D9EC]/70 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#2D2D30]">
+                            {CONDITIONING_MODE_LABELS[condMode]}
+                          </span>
+                        </div>
+                      </div>
 
-                        return (
-                          <div
-                            key={slot.side}
-                            className="flex flex-col overflow-hidden rounded-lg border border-[#E1D9EC] bg-white"
-                          >
-                            <div className="flex items-center justify-between gap-1 bg-[#E1D9EC]/40 px-2.5 py-1.5 font-mono text-[10px] font-semibold text-[#2D2D30]">
-                              <span>{slot.label}</span>
-                              <div className="flex items-center gap-1.5">
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        {slots.map((slot) => {
+                          const expandKey = `${kf.shotId}_F${slot.side}`;
+                          const copyBtnId = `kf_copy_${expandKey}`;
+                          const jsonBtnId = `kf_json_${expandKey}`;
+                          const kfTruth = slot.truth;
+                          const cands = kfTruth?.candidates || [];
+                          const defaultLockedIdx = defaultTakeIndex(cands);
+                          const activeIdx = Math.min(
+                            cands.length > 0 ? cands.length - 1 : 0,
+                            Math.max(0, activeKfTakeIdx[expandKey] ?? defaultLockedIdx)
+                          );
+                          const activeCand = cands[activeIdx];
+                          const copyTarget =
+                            activeCand ? activeCand.prompt || '' : slot.flowPrompt || slot.fullPrompt || '';
+                          const hasAnyPrompt = Boolean(copyTarget.trim());
+                          const isExpanded = Boolean(expandedKfPrompts[expandKey]) && hasAnyPrompt;
+                          const references = activeCand?.dbId ? activeCand.referenceImages || [] : slot.refs || [];
+                          const requirement = keyframeRequirement(condMode, slot.side);
+                          const displayMediaUrl = activeCand ? activeCand.mediaUrl : slot.media?.url;
+                          const usedModel = activeCand?.model || 'Unrecorded model';
+                          const isActiveLocked = isLockedTake(activeCand);
+                          const isActiveAccepted =
+                            Boolean(activeCand) &&
+                            (activeCand.approvalStatus === 'approved' ||
+                              activeCand.approvalStatus === 'locked' ||
+                              isActiveLocked);
+
+                          return (
+                            <div
+                              key={slot.side}
+                              data-keyframe-side={slot.side}
+                              className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-[#E1D9EC] bg-white"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-1 bg-[#E1D9EC]/40 px-2.5 py-1.5 font-mono text-[10px] font-semibold text-[#2D2D30]">
+                                <span>{slot.label}</span>
+                                <span title="Requirement according to the recorded conditioning mode">{requirement}</span>
+                              </div>
+                              <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-1.5 border-t border-[#E1D9EC] px-2.5 py-1.5">
                                 <span
-                                  className="rounded border border-[#E1D9EC] bg-white px-1.5 py-0.5 text-[9px] font-medium text-[#2D2D30]/80"
+                                  className="min-w-0 truncate font-mono text-[9px] font-medium text-[#2D2D30]/80"
                                   title="Model used for this generation"
                                 >
                                   {usedModel}
                                 </span>
-                                {onTruthAction && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setRegenTarget({
-                                        itemId: `kf:${kf.shotId}:F${slot.side}`,
-                                        label: `${kf.shotId} ${slot.label}`,
-                                      })
-                                    }
-                                    className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[9px] font-semibold text-amber-900 hover:bg-amber-100"
-                                    title="Queue regenerate signal with optional instructions"
-                                  >
-                                    ↻ Regen
-                                  </button>
-                                )}
-                                {hasAnyPrompt && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      void copyText(
-                                        jsonBtnId,
-                                        buildKeyframeFlowPayload(kf, slot.side, activeCand)
-                                      )
-                                    }
-                                    className="inline-flex items-center gap-1 rounded bg-white/80 px-1.5 py-0.5 text-[9px] text-[#2D2D30] hover:bg-white"
-                                    title="Copy image prompt JSON"
-                                  >
-                                    {copiedId === jsonBtnId ? (
-                                      <>
-                                        <Check className="h-2.5 w-2.5 text-emerald-600" /> JSON
-                                      </>
-                                    ) : (
-                                      <>
-                                        <Copy className="h-2.5 w-2.5" /> Prompt JSON
-                                      </>
-                                    )}
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-
-                            {displayMediaUrl && (
-                              <div className="relative bg-black/5">
                                 <button
                                   type="button"
-                                  onClick={() => openLightbox(keyframeGallery, displayMediaUrl)}
-                                  className="block w-full"
+                                  disabled={!onTruthAction || (requirement === 'Not required' && !cands.length && !hasAnyPrompt)}
+                                  onClick={() =>
+                                    setRegenTarget({
+                                      itemId: `kf:${kf.shotId}:F${slot.side}`,
+                                      label: `${kf.shotId} ${slot.label}`,
+                                    })
+                                  }
+                                  className="whitespace-nowrap rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[9px] font-semibold text-amber-900 hover:bg-amber-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2D2D30] disabled:cursor-not-allowed disabled:opacity-40"
+                                  title="Queue regenerate signal with optional instructions"
                                 >
-                                  <img
-                                    src={displayMediaUrl}
-                                    alt={`${kf.shotId} ${slot.label} ${activeCand?.label || ''}`}
-                                    className="aspect-video w-full object-cover transition hover:opacity-95"
-                                  />
+                                  ↻ Regen
                                 </button>
-                                {cands.length > 1 && (
-                                  <>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setActiveKfTakeIdx((prev) => ({
-                                          ...prev,
-                                          [expandKey]: (activeIdx - 1 + cands.length) % cands.length,
-                                        }))
-                                      }
-                                      className="absolute left-2 top-1/2 -translate-y-1/2 rounded-full bg-black/65 p-1 text-white hover:bg-black/85"
-                                      title="Previous take"
-                                    >
-                                      <ChevronLeft className="h-4 w-4" />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setActiveKfTakeIdx((prev) => ({
-                                          ...prev,
-                                          [expandKey]: (activeIdx + 1) % cands.length,
-                                        }))
-                                      }
-                                      className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full bg-black/65 p-1 text-white hover:bg-black/85"
-                                      title="Next take"
-                                    >
-                                      <ChevronRight className="h-4 w-4" />
-                                    </button>
-                                  </>
-                                )}
+                                <button
+                                  type="button"
+                                  disabled={!hasAnyPrompt}
+                                  onClick={() =>
+                                    void copyText(
+                                      jsonBtnId,
+                                      buildKeyframeFlowPayload(kf, slot.side, activeCand)
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 whitespace-nowrap rounded bg-white/80 px-1.5 py-0.5 text-[9px] text-[#2D2D30] hover:bg-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2D2D30] disabled:cursor-not-allowed disabled:opacity-40"
+                                  title={hasAnyPrompt ? 'Copy image prompt JSON' : 'The original generation prompt was not recorded.'}
+                                >
+                                  {copiedId === jsonBtnId ? (
+                                    <>
+                                      <Check className="h-2.5 w-2.5 text-emerald-600" /> Prompt JSON
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Copy className="h-2.5 w-2.5" /> Prompt JSON
+                                    </>
+                                  )}
+                                </button>
                               </div>
-                            )}
 
-                            {activeCand && (
-                              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E1D9EC] bg-[#F7F6FA] px-2.5 py-1.5 text-[10px]">
-                                <div className="flex items-center gap-2">
+                              <div className="relative aspect-video bg-black/5">
+                                <button
+                                  type="button"
+                                  disabled={!displayMediaUrl}
+                                  aria-label={`Preview ${kf.shotId} ${slot.label}`}
+                                  onClick={() => { if (displayMediaUrl) openLightbox(keyframeGallery, displayMediaUrl); }}
+                                  className="block h-full w-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2D2D30] disabled:cursor-default"
+                                >
+                                  {displayMediaUrl ? (
+                                    <img
+                                      src={displayMediaUrl}
+                                      alt={`${kf.shotId} ${slot.label} ${activeCand?.label || ''}`}
+                                      className="h-full w-full object-contain transition hover:opacity-95"
+                                    />
+                                  ) : <span className="flex h-full items-center justify-center px-8 text-center text-xs text-[#2D2D30]/70">
+                                  {activeCand ? 'No media recorded for this take.' : requirement === 'Required' ? 'Missing frame' : requirement === 'Not required' ? 'Not required' : 'Frame requirement unrecorded'}
+                                  </span>}
+                                </button>
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={cands.length < 2}
+                                    onClick={() =>
+                                      setActiveKfTakeIdx((prev) => ({
+                                        ...prev,
+                                        [expandKey]: (activeIdx - 1 + cands.length) % cands.length,
+                                      }))
+                                    }
+                                    className="absolute left-2 top-1/2 -translate-y-1/2 rounded-full bg-black/65 p-1 text-white hover:bg-black/85 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2D2D30] disabled:cursor-not-allowed disabled:opacity-30"
+                                    title="Previous take"
+                                  >
+                                    <ChevronLeft className="h-4 w-4" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={cands.length < 2}
+                                    onClick={() =>
+                                      setActiveKfTakeIdx((prev) => ({
+                                        ...prev,
+                                        [expandKey]: (activeIdx + 1) % cands.length,
+                                      }))
+                                    }
+                                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full bg-black/65 p-1 text-white hover:bg-black/85 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2D2D30] disabled:cursor-not-allowed disabled:opacity-30"
+                                    title="Next take"
+                                  >
+                                    <ChevronRight className="h-4 w-4" />
+                                  </button>
+                                </>
+                              </div>
+
+                              <div className="space-y-2 border-t border-[#E1D9EC] bg-[#F7F6FA] px-2.5 py-1.5 text-[10px]">
+                                <div className="flex items-center justify-between gap-2">
                                   <label className="inline-flex cursor-pointer items-center gap-1.5 font-mono font-semibold text-[#1E1E1E]">
                                     <input
                                       type="checkbox"
+                                      disabled={!activeCand || !displayMediaUrl || !onTruthAction}
                                       checked={isActiveAccepted}
                                       onChange={(e) => {
                                         const nextStatus = e.target.checked ? 'approved' : 'rejected';
+                                        if (!activeCand) return;
                                         if (activeCand.dbId) {
                                           void onTruthAction?.({
                                             type: 'update_image_shot',
@@ -1705,116 +1646,88 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                                         } else {
                                           void onTruthAction?.({
                                             type: 'set_status',
-                                            itemId: expandKey,
+                                            itemId: `kf:${kf.shotId}:F${slot.side}`,
                                             status: e.target.checked ? 'approved' : 'needs_regen',
                                           });
                                         }
                                       }}
                                       className="h-3.5 w-3.5 rounded border-[#2D2D30]/30 accent-emerald-600"
                                     />
-                                    <span>{isActiveAccepted ? 'Approved' : 'Rejected'}</span>
+                                    <span>{activeCand ? takeApprovalLabel(activeCand) : 'No take'}</span>
                                   </label>
-                                  {activeCand.dbId && (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        void onTruthAction?.({
-                                          type: 'update_image_shot',
-                                          id: activeCand.dbId!,
-                                          status: 'locked',
-                                        })
-                                      }
-                                      className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold transition ${
-                                        isActiveLocked
-                                          ? 'bg-[#2D2D30] text-[#FFD700]'
-                                          : 'border border-[#E1D9EC] bg-white text-[#2D2D30] hover:bg-[#E1D9EC]/50'
-                                      }`}
-                                      title="Lock this take (only one take can be locked per frame)"
-                                    >
-                                      {isActiveLocked ? '🔒 Locked' : 'Lock'}
-                                    </button>
-                                  )}
-                                </div>
-
-                                {cands.length > 1 ? (
-                                  <div className="flex items-center gap-1">
-                                    {cands.map((cand, idx) => (
-                                      <button
-                                        key={cand.id}
-                                        type="button"
-                                        onClick={() =>
-                                          setActiveKfTakeIdx((prev) => ({
-                                            ...prev,
-                                            [expandKey]: idx,
-                                          }))
-                                        }
-                                        className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold transition ${
-                                          idx === activeIdx
-                                            ? 'bg-[#2D2D30] text-white'
-                                            : 'border border-[#E1D9EC] bg-white text-[#2D2D30]/75 hover:bg-[#E1D9EC]/40'
-                                        }`}
-                                      >
-                                        {cand.approvalStatus === 'locked' ? '🔒 ' : ''}
-                                        {cand.label || `T${idx + 1}`}
-                                      </button>
-                                    ))}
-                                  </div>
-                                ) : (
-                                  <span className="font-mono text-[9px] text-[#2D2D30]/60">
-                                    {activeCand.label || 'Take 1'}
-                                  </span>
-                                )}
-                              </div>
-                            )}
-
-                            {/* Keyframe Prompt Surface */}
-                            {hasAnyPrompt && (
-                              <div className="flex-1 space-y-2 border-t border-[#E1D9EC] p-2.5">
-                                {slot.refs && slot.refs.length > 0 && (
-                                  <div className="flex flex-wrap gap-1">
-                                    {slot.refs.map((r) => (
-                                      <span
-                                        key={r}
-                                        className="rounded bg-[#E1D9EC]/60 px-1.5 py-0.5 font-mono text-[9px] text-[#2D2D30]"
-                                      >
-                                        {r}
-                                      </span>
-                                    ))}
-                                  </div>
-                                )}
-
-                                {slot.flowPrompt ? (
-                                  <p className="line-clamp-3 font-mono text-[10px] leading-relaxed text-[#1E1E1E]">
-                                    {slot.flowPrompt}
-                                  </p>
-                                ) : (
-                                  <p className="line-clamp-3 font-mono text-[10px] leading-relaxed text-[#2D2D30]/80">
-                                    {slot.fullPrompt}
-                                  </p>
-                                )}
-
-                                <div className="flex items-center justify-between gap-2 pt-0.5">
-                                  {slot.fullPrompt && (
-                                    <button
-                                      type="button"
-                                      onClick={() => toggleKfPrompt(expandKey)}
-                                      className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#2D2D30]/75 hover:text-[#1E1E1E]"
-                                    >
-                                      {isExpanded ? (
-                                        <>
-                                          <ChevronUp className="h-3 w-3" /> Hide Full Spec
-                                        </>
-                                      ) : (
-                                        <>
-                                          <ChevronDown className="h-3 w-3" /> Full Prompt
-                                        </>
-                                      )}
-                                    </button>
-                                  )}
                                   <button
                                     type="button"
+                                    disabled={!activeCand?.dbId || !displayMediaUrl || !onTruthAction}
+                                    onClick={() => {
+                                      if (!activeCand?.dbId) return;
+                                      void onTruthAction?.({
+                                        type: 'update_image_shot',
+                                        id: activeCand.dbId,
+                                        status: 'locked',
+                                      });
+                                    }}
+                                    className={`whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2D2D30] disabled:cursor-not-allowed disabled:opacity-40 ${isActiveLocked
+                                      ? 'bg-[#2D2D30] text-[#FFD700]'
+                                      : 'border border-[#E1D9EC] bg-white text-[#2D2D30] hover:bg-[#E1D9EC]/50'
+                                      }`}
+                                    title="Lock this take (only one take can be locked per frame)"
+                                  >
+                                    {isActiveLocked ? '🔒 Locked' : 'Lock'}
+                                  </button>
+                                </div>
+
+                                <select
+                                  aria-label={`${kf.shotId} ${slot.label} take`}
+                                  value={cands.length ? activeIdx : ''}
+                                  disabled={cands.length < 2}
+                                  onChange={(event) => setActiveKfTakeIdx((prev) => ({ ...prev, [expandKey]: Number(event.target.value) }))}
+                                  className="block w-full min-w-0 rounded border border-[#E1D9EC] bg-white px-1.5 py-0.5 font-mono text-[9px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2D2D30] disabled:opacity-60"
+                                >
+                                  {!cands.length && <option value="">No takes</option>}
+                                  {cands.map((cand, idx) => (
+                                    <option
+                                      key={cand.id}
+                                      value={idx}
+                                    >
+                                      {cand.approvalStatus === 'locked' ? '🔒 ' : ''}
+                                      {cand.label || `Take ${idx + 1}`} ({idx + 1}/{cands.length})
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+
+                              {/* Keyframe Prompt Surface */}
+                              <div className="flex-1 space-y-2 border-t border-[#E1D9EC] p-2.5">
+                                <p className="truncate font-mono text-[9px] text-[#2D2D30]/70" title={references.join(', ')}>
+                                  References: {references.length ? references.join(', ') : 'Unrecorded'}
+                                </p>
+                                <p className="line-clamp-3 h-14 font-mono text-[10px] leading-relaxed text-[#2D2D30]/80">
+                                  {hasAnyPrompt ? copyTarget : requirement === 'Not required' && !activeCand ? 'No frame prompt required.' : 'Original generation prompt unrecorded.'}
+                                </p>
+
+                                <div className="flex items-center justify-between gap-2 pt-0.5">
+                                  <button
+                                    type="button"
+                                    disabled={!hasAnyPrompt}
+                                    aria-expanded={isExpanded && hasAnyPrompt}
+                                    onClick={() => toggleKfPrompt(expandKey)}
+                                    className="inline-flex items-center gap-1 whitespace-nowrap text-[10px] font-semibold text-[#2D2D30]/75 hover:text-[#1E1E1E] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2D2D30] disabled:cursor-not-allowed disabled:opacity-40"
+                                  >
+                                    {isExpanded ? (
+                                      <>
+                                        <ChevronUp className="h-3 w-3" /> Hide Full Spec
+                                      </>
+                                    ) : (
+                                      <>
+                                        <ChevronDown className="h-3 w-3" /> Full Prompt
+                                      </>
+                                    )}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={!hasAnyPrompt}
                                     onClick={() => void copyText(copyBtnId, copyTarget)}
-                                    className="ml-auto inline-flex items-center gap-1 rounded border border-[#E1D9EC] px-1.5 py-0.5 text-[10px] font-medium text-[#2D2D30] hover:bg-[#F7F6FA]"
+                                    className="ml-auto inline-flex items-center gap-1 whitespace-nowrap rounded border border-[#E1D9EC] px-1.5 py-0.5 text-[10px] font-medium text-[#2D2D30] hover:bg-[#F7F6FA] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2D2D30] disabled:cursor-not-allowed disabled:opacity-40"
                                   >
                                     {copiedId === copyBtnId ? (
                                       <>
@@ -1828,37 +1741,37 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                                   </button>
                                 </div>
 
-                                {isExpanded && (activeCand?.prompt || slot.fullPrompt) && (
+                                {isExpanded && copyTarget && (
                                   <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-md bg-[#1E1E1E] p-2.5 font-mono text-[10px] leading-relaxed text-[#F7F6FA]">
-                                    {activeCand?.prompt || slot.fullPrompt}
+                                    {copyTarget}
                                   </pre>
                                 )}
                               </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
+                            </div>
+                          );
+                        })}
+                      </div>
 
-                    {kf.storyboardPrompt && (
                       <div className="mt-3 rounded-lg border border-[#E1D9EC] bg-white p-2.5">
                         <div className="flex items-center justify-between">
                           <button
                             type="button"
+                            disabled={!kf.storyboardPrompt}
                             onClick={() => toggleKfPrompt(sbKey)}
-                            className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold text-[#2D2D30]"
+                            className="inline-flex min-w-0 items-center gap-1 whitespace-nowrap font-mono text-[10px] font-semibold text-[#2D2D30] disabled:cursor-not-allowed disabled:opacity-40"
                           >
                             {expandedKfPrompts[sbKey] ? (
                               <ChevronUp className="h-3 w-3" />
                             ) : (
                               <ChevronDown className="h-3 w-3" />
                             )}
-                            Quick-Batch Storyboard Still Prompt
+                            Storyboard
                           </button>
                           <button
                             type="button"
+                            disabled={!kf.storyboardPrompt}
                             onClick={() => void copyText(sbKey, kf.storyboardPrompt!)}
-                            className="inline-flex items-center gap-1 text-[10px] text-[#2D2D30]/70 hover:text-[#1E1E1E]"
+                            className="inline-flex items-center gap-1 whitespace-nowrap text-[10px] text-[#2D2D30]/70 hover:text-[#1E1E1E] disabled:cursor-not-allowed disabled:opacity-40"
                           >
                             {copiedId === sbKey ? (
                               <Check className="h-2.5 w-2.5 text-emerald-600" />
@@ -1868,19 +1781,19 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                             Copy
                           </button>
                         </div>
+                        <p className="mt-1 text-[10px] text-[#2D2D30]/70">{kf.storyboardPrompt ? 'Storyboard prompt recorded.' : 'Storyboard prompt unrecorded.'}</p>
                         {expandedKfPrompts[sbKey] && (
                           <p className="mt-2 font-mono text-[10px] leading-relaxed text-[#1E1E1E]">
                             {kf.storyboardPrompt}
                           </p>
                         )}
                       </div>
-                    )}
-                  </div>
-                );
-              });
-            })()}
-          </div>
-        )}
+                    </div>
+                  );
+                });
+              })()}
+            </div>
+          )}
 
         {/* TAB 4: Stage 4 Video Prompts */}
         {activeTab === 'video' && (
@@ -1895,21 +1808,16 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                 const vidTruthId = `video:${vp.shotId}`;
                 const vidTruth = outputs.truth?.items[vidTruthId];
                 const cands = vidTruth?.candidates || [];
-                const defaultLockedIdx = Math.max(
-                  0,
-                  cands.findIndex((c) => c.approvalStatus === 'locked') !== -1
-                    ? cands.findIndex((c) => c.approvalStatus === 'locked')
-                    : cands.length - 1
-                );
+                const defaultLockedIdx = defaultTakeIndex(cands);
                 const activeIdx = Math.min(
                   cands.length > 0 ? cands.length - 1 : 0,
                   Math.max(0, activeKfTakeIdx[vidTruthId] ?? defaultLockedIdx)
                 );
                 const activeCand = cands[activeIdx];
                 const flowPayload = buildVideoFlowPayload(vp, activeCand);
-                const leftPromptText =
-                  activeCand?.prompt ||
-                  (variant === 'veo' && vp.veoPrompt ? vp.veoPrompt : vp.fullPrompt);
+                const leftPromptText = activeCand
+                  ? activeCand.prompt || 'Original generation prompt was not recorded for this take.'
+                  : (variant === 'veo' && vp.veoPrompt ? vp.veoPrompt : vp.fullPrompt);
 
                 return (
                   <div
@@ -1917,19 +1825,14 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                     className="rounded-xl border border-[#E1D9EC] bg-[#F7F6FA] p-4"
                   >
                     {(() => {
-                      const usedModel = activeCand?.model || vp.model;
-                      const isActiveLocked =
-                        Boolean(activeCand) &&
-                        (activeCand.approvalStatus === 'locked' ||
-                          (!cands.some((c) => c.approvalStatus === 'locked') &&
-                            activeIdx === cands.length - 1 &&
-                            activeCand.approvalStatus !== 'rejected'));
+                      const usedModel = activeCand ? activeCand.model || 'Unrecorded model' : vp.model;
+                      const isActiveLocked = isLockedTake(activeCand);
                       const isActiveAccepted =
                         Boolean(activeCand) &&
                         (activeCand.approvalStatus === 'approved' ||
                           activeCand.approvalStatus === 'locked' ||
                           isActiveLocked);
-                      const displayVideoUrl = activeCand?.mediaUrl || vp.renderedVideo?.url;
+                      const displayVideoUrl = activeCand ? activeCand.mediaUrl : vp.renderedVideo?.url;
 
                       return (
                         <>
@@ -1979,8 +1882,10 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                               )}
                               <button
                                 type="button"
+                                disabled={!activeCand?.prompt?.trim() && Boolean(activeCand)}
+                                title={activeCand && !activeCand.prompt?.trim() ? 'The original generation prompt was not recorded.' : 'Copy selected take prompt JSON'}
                                 onClick={() => void copyText(vp.shotId, flowPayload)}
-                                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E1D9EC] bg-white px-2.5 py-1 text-xs font-medium text-[#2D2D30] hover:bg-[#E1D9EC]/40"
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E1D9EC] bg-white px-2.5 py-1 text-xs font-medium text-[#2D2D30] hover:bg-[#E1D9EC]/40 disabled:cursor-not-allowed disabled:opacity-50"
                               >
                                 {copiedId === vp.shotId ? (
                                   <>
@@ -2058,7 +1963,7 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                                         }}
                                         className="h-3.5 w-3.5 rounded border-[#2D2D30]/30 accent-emerald-600"
                                       />
-                                      <span>{isActiveAccepted ? 'Approved' : 'Rejected'}</span>
+                                      <span>{takeApprovalLabel(activeCand)}</span>
                                     </label>
                                     {activeCand.dbId && (
                                       <button
@@ -2310,13 +2215,11 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
             {(() => {
               const truthAudioMap = new Map(
                 Object.values(outputs.truth?.items || {})
-                  .filter((it) => it.category === 'audio' && it.shotId)
-                  .map((it) => [it.shotId!, it])
+                  .filter((it) => it.category === 'audio' && it.shotId && !it.id.startsWith('sfx:'))
+                  .map((it) => [it.id, it])
               );
               const shotIds = Array.from(
                 new Set([
-                  ...outputs.soundstage.cues.map((c) => c.shotId),
-                  ...outputs.scripts.pairedShots.map((p) => p.shotId),
                   ...Array.from(truthAudioMap.keys()),
                 ])
               ).filter(Boolean);
@@ -2329,7 +2232,7 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                       {(
                         [
                           { id: 'all', label: `All Stems (${shotIds.length + sfxCount})` },
-                          { id: 'voices', label: `Voice Recordings • DX (${shotIds.length})` },
+                          { id: 'voices', label: `Voice Recordings • DX (${shotIds.length} slots)` },
                           { id: 'sfx', label: `Sound Effects & Music • SFX / MX (${sfxCount})` },
                         ] as const
                       ).map((tab) => (
@@ -2353,7 +2256,7 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                     <div className="space-y-3">
                       <div className="flex items-center justify-between border-b border-[#E1D9EC] pb-1.5">
                         <h4 className="font-mono text-xs font-bold uppercase tracking-wider text-[#2D2D30]">
-                          Voice Recordings &amp; Dialogue (DX) — {shotIds.length} Shots
+                          Voice Recordings &amp; Dialogue (DX) — {shotIds.length} Slots
                         </h4>
                       </div>
                       {shotIds.length === 0 && outputs.soundstage.audioFiles.length === 0 ? (
@@ -2362,42 +2265,29 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                         </div>
                       ) : (
                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  {shotIds.map((shotId) => {
-                    const audItem = truthAudioMap.get(shotId);
+                  {shotIds.map((audioId) => {
+                    const audItem = truthAudioMap.get(audioId);
+                    const shotId = audItem?.shotId || audioId;
                     const allCands = audItem?.candidates || [];
                     const langs = Array.from(
                       new Set([
-                        'en',
-                        'ar',
-                        ...allCands.map((c) => (c.language || 'en').toLowerCase()),
+                        ...allCands.map((c) => (c.language || '').toLowerCase()),
                       ])
                     );
-                    const selectedLang = activeAudioLang[shotId] || langs[0] || 'en';
+                    const selectedLang = activeAudioLang[audioId] || langs[0] || '';
                     const cands = allCands.filter(
                       (c) =>
-                        (c.language || 'en').toLowerCase() === selectedLang &&
-                        c.hasAudio !== false &&
-                        Boolean(c.mediaUrl)
+                        (c.language || '').toLowerCase() === selectedLang
                     );
-                    const takeKey = `${shotId}__${selectedLang}`;
-                    const defaultLockedIdx = Math.max(
-                      0,
-                      cands.findIndex((c) => c.approvalStatus === 'locked') !== -1
-                        ? cands.findIndex((c) => c.approvalStatus === 'locked')
-                        : cands.length - 1
-                    );
+                    const takeKey = audioId;
+                    const defaultLockedIdx = defaultTakeIndex(cands);
                     const activeIdx = Math.min(
                       cands.length > 0 ? cands.length - 1 : 0,
                       Math.max(0, activeKfTakeIdx[takeKey] ?? defaultLockedIdx)
                     );
                     const activeCand = cands[activeIdx];
-                    const usedModel = activeCand?.model || 'fish-s2.1-pro-free';
-                    const isActiveLocked =
-                      Boolean(activeCand) &&
-                      (activeCand.approvalStatus === 'locked' ||
-                        (!cands.some((c) => c.approvalStatus === 'locked') &&
-                          activeIdx === cands.length - 1 &&
-                          activeCand.approvalStatus !== 'rejected'));
+                    const usedModel = activeCand?.model || 'Unrecorded model';
+                    const isActiveLocked = isLockedTake(activeCand);
                     const isActiveAccepted =
                       Boolean(activeCand) &&
                       (activeCand.approvalStatus === 'approved' ||
@@ -2406,12 +2296,12 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
 
                     return (
                       <div
-                        key={shotId}
+                        key={audioId}
                         className="flex flex-col justify-between gap-2 rounded-xl border border-[#E1D9EC] bg-white p-3"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="rounded bg-[#2D2D30] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#FFD700]">
-                            {shotId}
+                            {shotId}{audItem?.cueId ? ` / ${audItem.cueId}` : ''}
                           </span>
                           <div className="flex items-center gap-1.5">
                             {activeCand && (
@@ -2473,7 +2363,7 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                                 onClick={() =>
                                   setActiveAudioLang((prev) => ({
                                     ...prev,
-                                    [shotId]: lang,
+                                    [audioId]: lang,
                                   }))
                                 }
                                 className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase transition ${
@@ -2580,7 +2470,7 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                                   }}
                                   className="h-3.5 w-3.5 rounded border-[#2D2D30]/30 accent-emerald-600"
                                 />
-                                <span>{isActiveAccepted ? 'Approved' : 'Rejected'}</span>
+                                <span>{takeApprovalLabel(activeCand)}</span>
                               </label>
                               {activeCand.dbId && (
                                 <button
@@ -2661,16 +2551,9 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                   </div>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                     {sfxItems.map((sfxItem) => {
-                      const cands = sfxItem.candidates.filter(
-                        (c) => c.hasAudio !== false && Boolean(c.mediaUrl)
-                      );
+                      const cands = sfxItem.candidates;
                       const takeKey = sfxItem.id;
-                      const defaultLockedIdx = Math.max(
-                        0,
-                        cands.findIndex((c) => c.approvalStatus === 'locked') !== -1
-                          ? cands.findIndex((c) => c.approvalStatus === 'locked')
-                          : cands.length - 1
-                      );
+                      const defaultLockedIdx = defaultTakeIndex(cands);
                       const activeIdx = Math.min(
                         cands.length > 0 ? cands.length - 1 : 0,
                         Math.max(0, activeKfTakeIdx[takeKey] ?? defaultLockedIdx)
@@ -2678,13 +2561,8 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                       const activeCand = cands[activeIdx];
                       const stemLabel = activeCand?.stemType || 'SFX';
                       const cueName = activeCand?.flowHandle || sfxItem.title.split('•')[1]?.trim() || sfxItem.shotId;
-                      const usedModel = activeCand?.model || 'elevenlabs-sound-effects';
-                      const isActiveLocked =
-                        Boolean(activeCand) &&
-                        (activeCand.approvalStatus === 'locked' ||
-                          (!cands.some((c) => c.approvalStatus === 'locked') &&
-                            activeIdx === cands.length - 1 &&
-                            activeCand.approvalStatus !== 'rejected'));
+                      const usedModel = activeCand?.model || 'Unrecorded model';
+                      const isActiveLocked = isLockedTake(activeCand);
                       const isActiveAccepted =
                         Boolean(activeCand) &&
                         (activeCand.approvalStatus === 'approved' ||
@@ -2825,7 +2703,7 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                                     }}
                                     className="h-3.5 w-3.5 rounded border-[#2D2D30]/30 accent-emerald-600"
                                   />
-                                  <span>{isActiveAccepted ? 'Approved' : 'Rejected'}</span>
+                                  <span>{takeApprovalLabel(activeCand)}</span>
                                 </label>
                                 {activeCand.dbId && (
                                   <button
@@ -3023,7 +2901,7 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                 </div>
                 <div className="rounded-xl border border-[#E1D9EC] bg-[#F7F6FA] p-4">
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-[#2D2D30]/70">
-                    Effective (1st-Try)
+                    Canonical Take Spend
                   </div>
                   <div className="mt-1 font-mono text-2xl font-bold text-[#1E1E1E]">
                     {effectiveCost} {activeUnit}
@@ -3037,7 +2915,7 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                   }`}
                 >
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-[#2D2D30]/70">
-                    Re-gen Waste ({totalRegens} regens)
+                    Non-Canonical Spend ({totalRegens} retries)
                   </div>
                   <div
                     className={`mt-1 font-mono text-2xl font-bold ${
@@ -3153,7 +3031,7 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
                           <th className="px-3 py-2 font-mono">Generation ID</th>
                           <th className="px-3 py-2 font-mono">Model</th>
                           <th className="px-3 py-2 font-mono text-right">Regens</th>
-                          <th className="px-3 py-2 font-mono text-right">1st-Try</th>
+                          <th className="px-3 py-2 font-mono text-right">Canonical</th>
                           <th className="px-3 py-2 font-mono text-right">Waste</th>
                           <th className="px-3 py-2 font-mono text-right">Total</th>
                         </tr>
@@ -3291,10 +3169,12 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
         initialLanguage={recordTarget?.language || 'en'}
         pairedScript={outputs.scripts.pairedShots.find((p) => p.shotId === recordTarget?.shotId)}
         dbPromptsByLang={(() => {
-          const item = recordTarget?.shotId ? outputs.truth?.items[`audio:${recordTarget.shotId}`] : undefined;
+          const candidates = Object.values(outputs.truth?.items || {})
+            .filter((it) => it.category === 'audio' && !it.id.startsWith('sfx:') && it.shotId === recordTarget?.shotId)
+            .flatMap((it) => it.candidates);
           const map: Record<string, string> = {};
           const unrecordedSet = new Set<string>();
-          for (const c of item?.candidates || []) {
+          for (const c of candidates) {
             if (c.language && c.prompt) {
               if (c.hasAudio === false) {
                 map[c.language] = c.prompt;

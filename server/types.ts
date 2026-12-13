@@ -56,6 +56,7 @@ export interface StudioGraph {
 export type TruthStatus = 'draft' | 'pending_review' | 'approved' | 'needs_regen' | 'locked';
 
 export type VideoConditioningMode =
+  | 'unknown'
   | 'start_end_frames'
   | 'start_frame_only'
   | 'reference_images'
@@ -74,6 +75,12 @@ export interface TruthCandidate {
   credits?: number;
   language?: string;
   stemType?: string;
+  cueId?: string;
+  slotKey?: string;
+  isCanonical?: boolean;
+  firstFrame?: string;
+  lastFrame?: string;
+  referenceImages?: string[];
   prompt?: string;
   approvalStatus?: 'pending' | 'approved' | 'locked' | 'rejected';
   createdAt: string;
@@ -84,6 +91,12 @@ export interface TruthItem {
   id: string;
   category: 'scene' | 'asset' | 'prop' | 'keyframe' | 'video' | 'audio';
   shotId?: string;
+  dbAssetId?: string;
+  assetCategory?: string;
+  slotKey?: string;
+  stemType?: string;
+  language?: string;
+  cueId?: string;
   title: string;
   ownerAgent: AgentId;
   status: TruthStatus;
@@ -288,6 +301,11 @@ export interface AssemblePayloadItem {
 }
 
 export interface ProjectOutputs {
+  consistency?: {
+    errors: number;
+    warnings: number;
+    issues: { table: string; id: number; code: string; severity: string; message: string; slot_key: string }[];
+  };
   project: string;
   seriesBible: string;
   scripts: {

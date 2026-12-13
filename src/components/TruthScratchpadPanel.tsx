@@ -82,6 +82,7 @@ export type TruthActionRequest =
     };
 
 export const CONDITIONING_MODE_LABELS: Record<VideoConditioningMode, string> = {
+  unknown: 'Unknown (not recorded)',
   start_end_frames: 'Frame 0 + Frame N',
   start_frame_only: 'Frame 0 Only',
   reference_images: 'Reference Images',

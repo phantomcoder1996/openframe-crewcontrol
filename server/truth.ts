@@ -233,32 +233,33 @@ export function renderStudioTruthMarkdown(truth: ProjectTruth): string {
   return lines.join('\n');
 }
 
-export function buildTruthAssemblePayload(truth: ProjectTruth): string {
+export function buildTruthAssemblePayload(truth: ProjectTruth, language?: string): string {
   const videoItems = Object.values(truth.items)
-    .filter((i) => i.category === 'video')
+    .filter((i) => i.category === 'video' && i.approvedUri)
     .sort((a, b) => a.id.localeCompare(b.id));
 
   const clips = videoItems.map((v) => {
-    const selected = v.candidates.find((c) => c.id === v.selectedCandidateId) || v.candidates[0];
-    return v.approvedUri || selected?.localUri || `assets/videos/${v.shotId || v.id}.mp4`;
+    return v.approvedUri;
   });
 
-  const audioItems = Object.values(truth.items)
-    .filter((i) => i.category === 'audio' && (i.approvedUri || i.candidates.length > 0))
+  const dialogue = Object.values(truth.items)
+    .filter((i) => i.category === 'audio' && !i.id.startsWith('sfx:') && i.approvedUri);
+  const selectedLanguage = language?.trim().toLowerCase() || dialogue.find((i) => i.language)?.language;
+  const audioItems = dialogue
+    .filter((i) => !i.language || i.language === selectedLanguage)
     .sort((a, b) => a.id.localeCompare(b.id));
 
   const voiceLines = audioItems.map((a) => {
-    const selected = a.candidates.find((c) => c.id === a.selectedCandidateId) || a.candidates[0];
     return {
       shotId: a.shotId || a.id.replace(/^audio:/, ''),
-      file: a.approvedUri || selected?.localUri || '',
+      file: a.approvedUri,
     };
   });
 
   return JSON.stringify(
     {
       project: truth.project,
-      source: 'STUDIO_TRUTH.json',
+      source: truth.updatedBy === 'db:movie_memory' ? 'movie_memory.db' : 'legacy',
       version: truth.version,
       clips,
       ...(voiceLines.length > 0 ? { voice_lines: voiceLines } : {}),
@@ -282,9 +283,9 @@ function resolveCliPath(workdir: string): string | null {
 
 const dbQueryCache = new Map<string, { mtimeMs: number; cliMtimeMs: number; data: unknown }>();
 
-function runDbQueryCached(workdir: string, dbPath: string): unknown | null {
-  try {
-    const mtimeMs = fs.statSync(dbPath).mtimeMs;
+function runDbQueryCached(workdir: string, dbPath: string): unknown {
+    const walPath = `${dbPath}-wal`;
+    const mtimeMs = fs.statSync(dbPath).mtimeMs + (fs.existsSync(walPath) ? fs.statSync(walPath).mtimeMs : 0);
     const cliPath = resolveCliPath(workdir);
     const memDbPath = cliPath ? path.join(path.dirname(cliPath), 'memory_db.py') : '';
     const cliMtimeMs = memDbPath && fs.existsSync(memDbPath) ? fs.statSync(memDbPath).mtimeMs : 0;
@@ -292,14 +293,11 @@ function runDbQueryCached(workdir: string, dbPath: string): unknown | null {
     if (hit && hit.mtimeMs === mtimeMs && hit.cliMtimeMs === cliMtimeMs) {
       return hit.data;
     }
-    const data = runDbCli(workdir, ['db-query', '--db', dbPath]);
+    const data = runDbCli(workdir, ['db-query', '--db', dbPath], true);
     if (data) {
       dbQueryCache.set(dbPath, { mtimeMs, cliMtimeMs, data });
     }
     return data;
-  } catch {
-    return null;
-  }
 }
 
 function runDbCli(workdir: string, args: string[], strict = false): unknown | null {
@@ -326,8 +324,8 @@ function inferShotIdFromTruthItemId(itemId: string): string | undefined {
     return rest || undefined;
   }
   if (itemId.startsWith('video:')) return itemId.slice(6) || undefined;
-  if (itemId.startsWith('audio:')) return itemId.slice(6) || undefined;
-  if (itemId.startsWith('sfx:')) return itemId.slice(4) || undefined;
+  if (itemId.startsWith('audio:')) return itemId.slice(6).split(':')[0] || undefined;
+  if (itemId.startsWith('sfx:')) return itemId.slice(4).split(':')[0] || undefined;
   return itemId.match(/(SCENE_[A-Z0-9]+_SHOT_\d+)/i)?.[1];
 }
 
@@ -344,9 +342,11 @@ function mapTruthItemToDbTarget(itemId: string, item?: TruthItem): { table: stri
   const sceneId = inferSceneIdFromShotId(sid);
   if (itemId.startsWith('asset:') || itemId.startsWith('prop:') || item?.category === 'asset' || item?.category === 'prop') {
     const candidateTarget =
-      item?.approvedFlowHandle?.startsWith('@')
-        ? item.approvedFlowHandle
-        : item?.approvedUri || item?.title || itemId.replace(/^(asset|prop|plate):/, '');
+      item?.dbAssetId ||
+      (item?.approvedFlowHandle?.startsWith('@') ? item.approvedFlowHandle : undefined) ||
+      item?.approvedUri ||
+      item?.title ||
+      itemId.replace(/^(asset|prop|plate):/, '');
     return { table: 'asset', targetId: candidateTarget, shotId: sid, sceneId };
   }
   if (item) {
@@ -384,16 +384,20 @@ function overlayDbSignals(
   workdir: string,
   projectDir: string,
   truth: ProjectTruth,
-  credits?: Omit<ProjectOutputs, 'truth' | 'truthAssembleJson'>['credits']
+  credits?: Omit<ProjectOutputs, 'truth' | 'truthAssembleJson'>['credits'],
+  outputs?: Omit<ProjectOutputs, 'truth' | 'truthAssembleJson'>
 ): void {
   const dbPath = path.join(projectDir, 'movie_memory.db');
   if (!fs.existsSync(dbPath)) return;
   const res = runDbQueryCached(workdir, dbPath) as {
-    assets?: Array<{ asset_id: string; asset_tag?: string; provider_handle?: string; approval_status?: string; review_note?: string }>;
-    shots?: Array<{ shot_id: string; approval_status?: string; review_note?: string }>;
-    image_shots?: Array<{ id: number; shot_id: string; frame_role: string; take_number: number; model?: string; prompt?: string; provider_prompt?: string; image_path?: string; provider_handle?: string; credits?: number; approval_status?: string; review_note?: string; created_at?: string }>;
-    video_shots?: Array<{ id: number; shot_id: string; take_number: number; model?: string; prompt?: string; provider_prompt?: string; video_path?: string; provider_handle?: string; credits?: number; approval_status?: string; review_note?: string; created_at?: string }>;
-    audio_shots?: Array<{ id: number; shot_id: string; stem_type?: string; language?: string; take_number: number; model?: string; prompt?: string; audio_path?: string; has_audio?: number | boolean; provider_handle?: string; credits?: number; approval_status?: string; review_note?: string; created_at?: string }>;
+    consistency?: ProjectOutputs['consistency'];
+    assets?: Array<{ asset_id: string; asset_tag?: string; category?: string; name?: string; media_uri?: string; locking_prompt?: string; provider_handle?: string; approval_status?: string; review_note?: string; updated_at?: string }>;
+    asset_takes?: Array<{ id: number; asset_id: string; take_number: number; model?: string; prompt?: string; media_uri?: string; provider_handle?: string; credits?: number; approval_status?: string; is_canonical?: boolean; created_at?: string }>;
+    scenes?: Array<{ scene_id: string; narrative_title?: string }>;
+    shots?: Array<{ shot_id: string; scene_id: string; duration_seconds?: number; approval_status?: string; review_note?: string }>;
+    image_shots?: Array<{ id: number; shot_id: string; frame_role: string; take_number: number; model?: string; prompt?: string; provider_prompt?: string; image_path?: string; references?: Array<{ ref_image_path?: string; ref_asset_tag?: string }>; provider_handle?: string; credits?: number; approval_status?: string; is_canonical?: boolean; review_note?: string; created_at?: string }>;
+    video_shots?: Array<{ id: number; shot_id: string; take_number: number; conditioning_mode?: VideoConditioningMode; first_image_shot_id?: number; last_image_shot_id?: number; first_frame_path?: string; last_frame_path?: string; references?: Array<{ input_role: string; ref_image_path?: string; ref_asset_tag?: string }>; model?: string; prompt?: string; provider_prompt?: string; video_path?: string; provider_handle?: string; credits?: number; approval_status?: string; is_canonical?: boolean; review_note?: string; created_at?: string }>;
+    audio_shots?: Array<{ id: number; shot_id: string; slot_key: string; stem_type?: string; language?: string; cue_id?: string; take_number: number; model?: string; prompt?: string; audio_path?: string; has_audio?: number | boolean; provider_handle?: string; credits?: number; approval_status?: string; is_canonical?: boolean; review_note?: string; created_at?: string }>;
     credits_summary?: {
       total?: number;
       wasted?: number;
@@ -441,25 +445,93 @@ function overlayDbSignals(
       dependents?: Array<{ table: string; id: string; shot_id: string; label?: string; reason: string; approval_status: string }>;
     }>;
   } | null;
-  if (!res) return;
+  if (!res) throw new Error(`Could not load ${dbPath}`);
+
+  // DB projects must not inherit synthetic items or approvals from file scans.
+  truth.items = {};
 
   const dbToTruthStatus = (st?: string): TruthStatus | undefined => {
     if (st === 'locked') return 'locked';
     if (st === 'approved') return 'approved';
     if (st === 'rejected') return 'needs_regen';
-    return undefined;
+    return 'pending_review';
+  };
+  const selectDbCandidate = (item: TruthItem): void => {
+    const canonical = item.candidates.find((c) => c.isCanonical);
+    const preview = canonical || [...item.candidates].reverse().find((c) => c.mediaUrl) || item.candidates.at(-1);
+    item.selectedCandidateId = preview?.id;
+    item.approvedUri = canonical?.localUri;
+    item.approvedFlowHandle = canonical?.flowHandle;
+    item.approvedPrompt = canonical?.prompt;
+    item.status = dbToTruthStatus(canonical?.approvalStatus || preview?.approvalStatus) || 'draft';
   };
 
+  const projectName = path.relative(workdir, projectDir);
+  const assetTakesByAsset = new Map<string, NonNullable<typeof res.asset_takes>>();
+  for (const at of res.asset_takes || []) {
+    const arr = assetTakesByAsset.get(at.asset_id) || [];
+    arr.push(at);
+    assetTakesByAsset.set(at.asset_id, arr);
+  }
+
   for (const a of res.assets || []) {
-    const item =
+    const mediaBase = a.media_uri ? path.basename(a.media_uri).toLowerCase() : '';
+    let item =
       truth.items[`asset:${a.asset_id}`] ||
       truth.items[`prop:${a.asset_id}`] ||
-      Object.values(truth.items).find((it) => it.title === a.asset_id || it.title === a.asset_tag);
-    if (!item) continue;
+      (a.asset_tag ? truth.items[`asset:${a.asset_tag.replace(/^@/, '')}`] || truth.items[`prop:${a.asset_tag.replace(/^@/, '')}`] : undefined) ||
+      Object.values(truth.items).find(
+        (it) =>
+          (it.category === 'asset' || it.category === 'prop') &&
+          (it.title === a.asset_id ||
+            it.title === a.asset_tag ||
+            (mediaBase && it.approvedUri && path.basename(it.approvedUri).toLowerCase() === mediaBase))
+      );
+    if (!item) {
+      const cat = (a.category || '').toLowerCase() === 'prop' ? 'prop' : 'asset';
+      const key = `${cat}:${a.asset_id}`;
+      item = {
+        id: key,
+        category: cat,
+        dbAssetId: a.asset_id,
+        title: a.name || a.asset_id,
+        ownerAgent: 'art_director',
+        status: 'draft',
+        dependsOn: [],
+        approvedUri: a.media_uri || undefined,
+        approvedFlowHandle: a.provider_handle || a.asset_tag || undefined,
+        approvedPrompt: a.locking_prompt || undefined,
+        candidates: [],
+        updatedAt: a.updated_at || new Date().toISOString(),
+      };
+      truth.items[key] = item;
+    }
+    item.dbAssetId = a.asset_id;
+    item.assetCategory = a.category;
     const mappedSt = dbToTruthStatus(a.approval_status);
     if (mappedSt) item.status = mappedSt;
     if (a.review_note) item.humanNote = a.review_note;
     if (a.provider_handle) item.approvedFlowHandle = a.provider_handle;
+
+    const takes = assetTakesByAsset.get(a.asset_id);
+    if (takes && takes.length > 0) {
+      const sortedTakes = [...takes].sort((x, y) => (x.take_number - y.take_number) || (x.id - y.id));
+      item.candidates = sortedTakes.map((t) => ({
+        id: `db_ast_${t.id}`,
+        dbId: t.id,
+        localUri: t.media_uri || '',
+        mediaUrl: t.media_uri ? toMediaUrl(projectName, t.media_uri) : undefined,
+        flowHandle: t.provider_handle || undefined,
+        label: `Take ${t.take_number}`,
+        model: t.model || undefined,
+        prompt: t.prompt || undefined,
+        credits: t.credits || 0,
+        approvalStatus: (t.approval_status as TruthCandidate['approvalStatus']) || 'pending',
+        isCanonical: Boolean(t.is_canonical),
+        createdAt: t.created_at || item.updatedAt,
+      }));
+      selectDbCandidate(item);
+    }
   }
 
   const imageGroups = new Map<string, NonNullable<typeof res.image_shots>>();
@@ -470,81 +542,89 @@ function overlayDbSignals(
     arr.push(im);
     imageGroups.set(key, arr);
   }
-  const projectName = path.basename(projectDir);
   for (const [key, rows] of imageGroups.entries()) {
-    const item = truth.items[key];
-    if (!item) continue;
-    const hasExplicitLock = rows.some((r) => r.approval_status === 'locked');
-    const sorted = [...rows].sort((a, b) => (a.take_number - b.take_number) || (a.id - b.id));
-    item.candidates = sorted.map((r, idx) => {
-      const isLast = idx === sorted.length - 1;
-      const effStatus = (!hasExplicitLock && isLast && r.approval_status === 'approved')
-        ? 'locked'
-        : ((r.approval_status as TruthCandidate['approvalStatus']) || 'pending');
-      return {
-        id: `db_img_${r.id}`,
-        dbId: r.id,
-        localUri: r.image_path || '',
-        mediaUrl: r.image_path ? toMediaUrl(projectName, r.image_path) : undefined,
-        flowHandle: r.provider_handle || undefined,
-        label: `Take ${r.take_number}`,
-        model: r.model || undefined,
-        prompt: r.prompt || r.provider_prompt || undefined,
-        credits: r.credits || 0,
-        approvalStatus: effStatus,
-        createdAt: r.created_at || item.updatedAt,
+    const firstRow = rows[0];
+    const sideLabel = firstRow.frame_role === 'frame_N' ? 'Frame N (End)' : 'Frame 0 (Start)';
+    let item = truth.items[key];
+    if (!item) {
+      item = {
+        id: key,
+        category: 'keyframe',
+        shotId: firstRow.shot_id,
+        title: `${firstRow.shot_id} — ${sideLabel}`,
+        ownerAgent: 'keyframe_artist',
+        status: 'draft',
+        dependsOn: firstRow.frame_role === 'frame_N' ? [`kf:${firstRow.shot_id}:F0`] : [],
+        candidates: [],
+        updatedAt: firstRow.created_at || new Date().toISOString(),
       };
-    });
-    const lockedCand = item.candidates.find((c) => c.approvalStatus === 'locked') || item.candidates[item.candidates.length - 1];
-    if (lockedCand) {
-      item.selectedCandidateId = lockedCand.id;
-      item.approvedUri = lockedCand.localUri;
-      if (lockedCand.flowHandle) item.approvedFlowHandle = lockedCand.flowHandle;
-      const mappedSt = dbToTruthStatus(lockedCand.approvalStatus);
-      if (mappedSt) item.status = mappedSt;
+      truth.items[key] = item;
     }
+    const sorted = [...rows].sort((a, b) => (a.take_number - b.take_number) || (a.id - b.id));
+    item.candidates = sorted.map((r) => ({
+      id: `db_img_${r.id}`,
+      dbId: r.id,
+      localUri: r.image_path || '',
+      mediaUrl: r.image_path ? toMediaUrl(projectName, r.image_path) : undefined,
+      flowHandle: r.provider_handle || undefined,
+      label: `Take ${r.take_number}`,
+      model: r.model || undefined,
+      prompt: r.prompt || r.provider_prompt || undefined,
+      referenceImages: (r.references || []).map((ref) => ref.ref_image_path || ref.ref_asset_tag || '').filter(Boolean),
+      credits: r.credits || 0,
+      approvalStatus: (r.approval_status as TruthCandidate['approvalStatus']) || 'pending',
+      isCanonical: Boolean(r.is_canonical),
+      createdAt: r.created_at || item.updatedAt,
+    }));
+    selectDbCandidate(item);
   }
 
   const videoGroups = new Map<string, NonNullable<typeof res.video_shots>>();
   for (const v of res.video_shots || []) {
-    if (!v.video_path) continue;
     const key = `video:${v.shot_id}`;
     const arr = videoGroups.get(key) || [];
     arr.push(v);
     videoGroups.set(key, arr);
   }
   for (const [key, rows] of videoGroups.entries()) {
-    const item = truth.items[key];
-    if (!item) continue;
-    const hasExplicitLock = rows.some((r) => r.approval_status === 'locked');
-    const sorted = [...rows].sort((a, b) => (a.take_number - b.take_number) || (a.id - b.id));
-    item.candidates = sorted.map((r, idx) => {
-      const isLast = idx === sorted.length - 1;
-      const effStatus = (!hasExplicitLock && isLast && r.approval_status === 'approved')
-        ? 'locked'
-        : ((r.approval_status as TruthCandidate['approvalStatus']) || 'pending');
-      return {
-        id: `db_vid_${r.id}`,
-        dbId: r.id,
-        localUri: r.video_path || '',
-        mediaUrl: r.video_path ? toMediaUrl(projectName, r.video_path) : undefined,
-        flowHandle: r.provider_handle || undefined,
-        label: `Take ${r.take_number}`,
-        model: r.model || undefined,
-        prompt: r.prompt || r.provider_prompt || undefined,
-        credits: r.credits || 0,
-        approvalStatus: effStatus,
-        createdAt: r.created_at || item.updatedAt,
+    const firstRow = rows[0];
+    let item = truth.items[key];
+    if (!item) {
+      item = {
+        id: key,
+        category: 'video',
+        shotId: firstRow.shot_id,
+        title: `${firstRow.shot_id} — Video${firstRow.model ? ` (${firstRow.model})` : ''}`,
+        ownerAgent: 'cinematographer',
+        status: 'draft',
+        dependsOn: [],
+        candidates: [],
+        updatedAt: firstRow.created_at || new Date().toISOString(),
       };
-    });
-    const lockedCand = item.candidates.find((c) => c.approvalStatus === 'locked') || item.candidates[item.candidates.length - 1];
-    if (lockedCand) {
-      item.selectedCandidateId = lockedCand.id;
-      item.approvedUri = lockedCand.localUri;
-      if (lockedCand.flowHandle) item.approvedFlowHandle = lockedCand.flowHandle;
-      const mappedSt = dbToTruthStatus(lockedCand.approvalStatus);
-      if (mappedSt) item.status = mappedSt;
+      truth.items[key] = item;
     }
+    const sorted = [...rows].sort((a, b) => (a.take_number - b.take_number) || (a.id - b.id));
+    item.candidates = sorted.map((r) => ({
+      id: `db_vid_${r.id}`,
+      dbId: r.id,
+      localUri: r.video_path || '',
+      mediaUrl: r.video_path ? toMediaUrl(projectName, r.video_path) : undefined,
+      flowHandle: r.provider_handle || undefined,
+      label: `Take ${r.take_number}`,
+      model: r.model || undefined,
+      prompt: r.prompt || r.provider_prompt || undefined,
+      firstFrame: r.first_frame_path || res.image_shots?.find((im) => im.id === r.first_image_shot_id)?.image_path || undefined,
+      lastFrame: r.last_frame_path || res.image_shots?.find((im) => im.id === r.last_image_shot_id)?.image_path || undefined,
+      referenceImages: (r.references || []).filter((ref) => !['first_frame', 'last_frame'].includes(ref.input_role))
+        .map((ref) => ref.ref_image_path || ref.ref_asset_tag || '').filter(Boolean),
+      credits: r.credits || 0,
+      approvalStatus: (r.approval_status as TruthCandidate['approvalStatus']) || 'pending',
+      isCanonical: Boolean(r.is_canonical),
+      createdAt: r.created_at || item.updatedAt,
+    }));
+    selectDbCandidate(item);
+    const selectedRow = rows.find((r) => r.is_canonical) || sorted.at(-1);
+    item.conditioningMode = selectedRow?.conditioning_mode || 'unknown';
   }
 
   const audioGroups = new Map<string, NonNullable<typeof res.audio_shots>>();
@@ -552,13 +632,12 @@ function overlayDbSignals(
   for (const au of res.audio_shots || []) {
     const stem = (au.stem_type || 'DX').toUpperCase();
     if (stem === 'DX') {
-      const key = `audio:${au.shot_id}`;
+      const key = `audio:${au.slot_key}`;
       const arr = audioGroups.get(key) || [];
       arr.push(au);
       audioGroups.set(key, arr);
     } else {
-      const cueKey = au.provider_handle || stem;
-      const key = `sfx:${au.shot_id}:${cueKey}`;
+      const key = `sfx:${au.slot_key}`;
       const arr = sfxGroups.get(key) || [];
       arr.push(au);
       sfxGroups.set(key, arr);
@@ -566,8 +645,8 @@ function overlayDbSignals(
   }
   for (const [key, rows] of [...audioGroups.entries(), ...sfxGroups.entries()]) {
     const isSfx = key.startsWith('sfx:');
-    const shotId = isSfx ? (rows[0]?.shot_id || key.split(':')[1] || '') : key.replace(/^audio:/, '');
-    const cueLabel = isSfx ? (rows[0]?.provider_handle || rows[0]?.stem_type || 'SFX') : '';
+    const shotId = rows[0].shot_id;
+    const cueLabel = isSfx ? (rows[0]?.cue_id || rows[0]?.provider_handle || rows[0]?.stem_type || 'SFX') : '';
     let item = truth.items[key];
     if (!item) {
       item = {
@@ -585,23 +664,15 @@ function overlayDbSignals(
     }
     const rowHasAudio = (r: NonNullable<typeof res.audio_shots>[number]) =>
       r.has_audio === undefined ? Boolean(r.audio_path && r.audio_path.trim()) : Boolean(r.has_audio);
+    item.slotKey = rows[0].slot_key;
+    item.stemType = (rows[0].stem_type || 'DX').toUpperCase();
+    item.language = (rows[0].language || '').toLowerCase();
+    item.cueId = rows[0].cue_id || '';
     const sorted = [...rows].sort((a, b) => (a.take_number - b.take_number) || (a.id - b.id));
-    const lockedByLang = new Set<string>();
-    for (const r of sorted) {
-      if (r.approval_status === 'locked' && rowHasAudio(r)) lockedByLang.add((r.language || 'en').toLowerCase());
-    }
-    const lastIdxByLang = new Map<string, number>();
-    sorted.forEach((r, idx) => {
-      if (rowHasAudio(r) && r.approval_status !== 'rejected') lastIdxByLang.set((r.language || 'en').toLowerCase(), idx);
-    });
-    item.candidates = sorted.map((r, idx) => {
-      const langKey = (r.language || 'en').toLowerCase();
+    item.candidates = sorted.map((r) => {
+      const langKey = (r.language || '').toLowerCase();
       const stemType = (r.stem_type || 'DX').toUpperCase();
       const hasAudio = rowHasAudio(r);
-      const isLastInLang = hasAudio && !lockedByLang.has(langKey) && lastIdxByLang.get(langKey) === idx;
-      const effStatus = isLastInLang
-        ? 'locked'
-        : ((r.approval_status as TruthCandidate['approvalStatus']) || 'pending');
       const prefix = isSfx ? stemType : (r.language ? r.language.toUpperCase() : stemType);
       return {
         id: `db_aud_${r.id}`,
@@ -615,28 +686,62 @@ function overlayDbSignals(
         credits: r.credits || 0,
         language: langKey,
         stemType,
+        cueId: r.cue_id || undefined,
+        slotKey: r.slot_key,
+        isCanonical: Boolean(r.is_canonical),
         prompt: r.prompt || undefined,
-        approvalStatus: effStatus,
+        approvalStatus: (r.approval_status as TruthCandidate['approvalStatus']) || 'pending',
         createdAt: r.created_at || item.updatedAt,
       };
     });
-    const playableAudio = item.candidates.filter((c) => c.hasAudio !== false && Boolean(c.mediaUrl));
-    const lockedCand =
-      playableAudio.find((c) => c.approvalStatus === 'locked') ||
-      playableAudio[playableAudio.length - 1] ||
-      item.candidates[item.candidates.length - 1];
-    if (lockedCand) {
-      item.selectedCandidateId = lockedCand.id;
-      item.approvedUri = lockedCand.localUri;
-      const mappedSt = dbToTruthStatus(lockedCand.approvalStatus);
-      if (mappedSt) item.status = mappedSt;
+    selectDbCandidate(item);
+  }
+
+  if (outputs) {
+    outputs.consistency = res.consistency;
+    const mediaFile = (uri?: string) => {
+      if (!uri) return undefined;
+      const url = toMediaUrl(projectName, uri);
+      if (!url) return undefined;
+      return { name: path.basename(uri), relPath: uri.replace(/^assets\//, ''), url,
+        ext: path.extname(uri), size: fs.existsSync(path.join(projectDir, uri)) ? fs.statSync(path.join(projectDir, uri)).size : 0 };
+    };
+    const shotIds = new Set((res.shots || []).map((s) => s.shot_id));
+    const sceneTitles = new Map((res.scenes || []).map((s) => [s.scene_id, s.narrative_title || s.scene_id]));
+    outputs.scripts.pairedShots = (res.shots || []).map((s) =>
+      outputs.scripts.pairedShots.find((p) => p.shotId === s.shot_id) ||
+      { shotId: s.shot_id, sceneTitle: sceneTitles.get(s.scene_id) || s.scene_id, duration: s.duration_seconds ? `${s.duration_seconds}s` : '' });
+    for (const [lang, lines] of Object.entries(outputs.scripts.byLang || {})) {
+      outputs.scripts.byLang![lang] = Object.fromEntries(Object.entries(lines).filter(([id]) => shotIds.has(id)));
     }
+    outputs.keyframes = (res.shots || []).map((s) => ({
+      ...outputs.keyframes.find((k) => k.shotId === s.shot_id),
+      shotId: s.shot_id,
+      frame0: mediaFile(truth.items[`kf:${s.shot_id}:F0`]?.approvedUri),
+      frameN: mediaFile(truth.items[`kf:${s.shot_id}:FN`]?.approvedUri),
+    }));
+    outputs.videoPrompts = (res.shots || []).map((s) => {
+      const plan = outputs.videoPrompts.find((v) => v.shotId === s.shot_id);
+      const item = truth.items[`video:${s.shot_id}`];
+      const row = (res.video_shots || []).find((v) => v.shot_id === s.shot_id && v.is_canonical);
+      return { ...plan, shotId: s.shot_id, title: plan?.title || s.shot_id,
+        model: row?.model || plan?.model || '', duration: s.duration_seconds ? `${s.duration_seconds}s` : plan?.duration || '',
+        fullPrompt: row?.prompt || plan?.fullPrompt || '', flowPrompt: row?.provider_prompt || plan?.flowPrompt || '',
+        conditioningMode: row?.conditioning_mode || (row ? 'unknown' as const : plan?.conditioningMode),
+        renderedVideo: mediaFile(item?.approvedUri) };
+    });
+    outputs.plates = (res.assets || []).filter((a) => a.category !== 'voice')
+      .map((a) => mediaFile(a.media_uri)).filter((m): m is NonNullable<typeof m> => Boolean(m));
+    outputs.soundstage.audioFiles = (res.audio_shots || []).filter((a) => a.is_canonical)
+      .map((a) => mediaFile(a.audio_path)).filter((m): m is NonNullable<typeof m> => Boolean(m));
   }
 
   if (res.signals) {
     truth.pendingSignals = res.signals.map((s) => {
+      const targetPrefix = ({ image_shot: 'db_img_', image_shots: 'db_img_', video_shot: 'db_vid_', video_shots: 'db_vid_', audio_shot: 'db_aud_', audio_shots: 'db_aud_', asset_take: 'db_ast_', asset_takes: 'db_ast_' } as Record<string, string>)[s.target_table];
       const itemMatch =
-        Object.values(truth.items).find((it) => it.shotId === s.shot_id) ||
+        (targetPrefix ? Object.values(truth.items).find((it) => it.candidates.some((c) => c.id === `${targetPrefix}${s.target_id}`)) : undefined) ||
+        Object.values(truth.items).find((it) => it.dbAssetId === s.target_id) ||
         Object.values(truth.items).find((it) => it.title === s.target_id || it.id === s.target_id);
       return {
         id: String(s.id),
@@ -933,6 +1038,7 @@ export function loadProjectTruth(
   outputs: Omit<ProjectOutputs, 'truth' | 'truthAssembleJson'>
 ): ProjectTruth {
   const projectDir = resolveSafeChild(workdir, projectName);
+  const hasDb = fs.existsSync(path.join(projectDir, 'movie_memory.db'));
   const truthPath = path.join(projectDir, 'STUDIO_TRUTH.json');
   const now = new Date().toISOString();
 
@@ -940,13 +1046,12 @@ export function loadProjectTruth(
     project: projectName,
     version: 1,
     updatedAt: now,
-    updatedBy: 'system:seed',
+    updatedBy: hasDb ? 'db:movie_memory' : 'system:seed',
     items: {},
     pendingSignals: [],
   };
 
-  const fileExisted = fs.existsSync(truthPath);
-  if (fileExisted) {
+  if (!hasDb && fs.existsSync(truthPath)) {
     try {
       const parsed = JSON.parse(fs.readFileSync(truthPath, 'utf-8')) as ProjectTruth;
       if (parsed && typeof parsed === 'object' && parsed.items) {
@@ -964,7 +1069,7 @@ export function loadProjectTruth(
     }
   }
 
-  let autoMutated = !fileExisted;
+  let autoMutated = !hasDb && !fs.existsSync(truthPath);
 
   const ensureCandidate = (
     item: TruthItem,
@@ -1062,8 +1167,9 @@ export function loadProjectTruth(
 
   // 3. Seed / sync Stage 3 Keyframes (respecting conditioningMode!)
   for (const kf of outputs.keyframes) {
-    const vp = videoByShot.get(kf.shotId);
-    const savedVideoItem = truth.items[`video:${kf.shotId}`];
+    const cleanShotId = kf.shotId.replace(/_frame_[0Nn](?:__take\d+)?$/i, '');
+    const vp = videoByShot.get(cleanShotId);
+    const savedVideoItem = truth.items[`video:${cleanShotId}`];
     const condMode = savedVideoItem?.conditioningMode || inferVideoConditioningMode(vp);
 
     const needsF0 =
@@ -1075,13 +1181,13 @@ export function loadProjectTruth(
       Boolean(kf.frameN || kf.frameNPrompt || kf.frameNFlowPrompt);
 
     if (needsF0) {
-      const f0Id = `kf:${kf.shotId}:F0`;
-      if (!truth.items[f0Id]) {
+      const f0Id = `kf:${cleanShotId}:F0`;
+      if (!truth.items[f0Id] && !hasDb) {
         truth.items[f0Id] = {
           id: f0Id,
           category: 'keyframe',
-          shotId: kf.shotId,
-          title: `${kf.shotId} — Frame 0 (Start)`,
+          shotId: cleanShotId,
+          title: `${cleanShotId} — Frame 0 (Start)`,
           ownerAgent: 'keyframe_artist',
           status: 'draft',
           dependsOn: [...plateIds.slice(0, 3)],
@@ -1092,7 +1198,7 @@ export function loadProjectTruth(
         };
         autoMutated = true;
       }
-      if (kf.frame0) {
+      if (kf.frame0 && truth.items[f0Id]) {
         ensureCandidate(truth.items[f0Id], `assets/${kf.frame0.relPath}`, {
           flowHandle: vp?.firstFrame,
           label: 'Frame 0',
@@ -1104,16 +1210,16 @@ export function loadProjectTruth(
     }
 
     if (needsFN) {
-      const fnId = `kf:${kf.shotId}:FN`;
-      if (!truth.items[fnId]) {
+      const fnId = `kf:${cleanShotId}:FN`;
+      if (!truth.items[fnId] && !hasDb) {
         truth.items[fnId] = {
           id: fnId,
           category: 'keyframe',
-          shotId: kf.shotId,
-          title: `${kf.shotId} — Frame N (End)`,
+          shotId: cleanShotId,
+          title: `${cleanShotId} — Frame N (End)`,
           ownerAgent: 'keyframe_artist',
           status: 'draft',
-          dependsOn: [`kf:${kf.shotId}:F0`],
+          dependsOn: [`kf:${cleanShotId}:F0`],
           approvedFlowHandle: vp?.lastFrame,
           approvedPrompt: kf.frameNFlowPrompt || kf.frameNPrompt,
           candidates: [],
@@ -1121,7 +1227,7 @@ export function loadProjectTruth(
         };
         autoMutated = true;
       }
-      if (kf.frameN) {
+      if (kf.frameN && truth.items[fnId]) {
         ensureCandidate(truth.items[fnId], `assets/${kf.frameN.relPath}`, {
           flowHandle: vp?.lastFrame,
           label: 'Frame N',
@@ -1199,7 +1305,8 @@ export function loadProjectTruth(
     }
   }
 
-  // 6. Scan assets/ for any multi-take files (*__take2.*, *_v2.*, assets/candidates/*)
+  // 6. Scan assets/ for any multi-take files ONLY in legacy projects without movie_memory.db
+  if (!hasDb) {
   const assetsDir = path.join(projectDir, 'assets');
   for (const fullFile of listAllAssetFiles(assetsDir)) {
     const ext = path.extname(fullFile).toLowerCase();
@@ -1209,7 +1316,7 @@ export function loadProjectTruth(
     if (!takeLabel) continue;
 
     if (IMG_EXTS.has(ext)) {
-      const kfMatch = baseStem.match(/^(SCENE_\d+_SHOT_\d+)_frame_(0|N)$/i);
+      const kfMatch = baseStem.match(/^(SCENE_\d+[A-Z]*_SHOT_\d+)_frame_(0|N)$/i);
       if (kfMatch) {
         const targetId = `kf:${kfMatch[1].toUpperCase()}:F${kfMatch[2].toUpperCase()}`;
         if (truth.items[targetId]) {
@@ -1221,7 +1328,7 @@ export function loadProjectTruth(
         }
       }
     } else if (VID_EXTS.has(ext)) {
-      const vidMatch = baseStem.match(/(SCENE_\d+_SHOT_\d+)/i);
+      const vidMatch = baseStem.match(/(SCENE_\d+[A-Z]*_SHOT_\d+)/i);
       if (vidMatch) {
         const shotId = vidMatch[1].toUpperCase();
         const targetId = `video:${shotId}`;
@@ -1235,7 +1342,7 @@ export function loadProjectTruth(
         }
       }
     } else if (AUD_EXTS.has(ext)) {
-      const audMatch = baseStem.match(/(SCENE_\d+_SHOT_\d+)/i);
+      const audMatch = baseStem.match(/(SCENE_\d+[A-Z]*_SHOT_\d+)/i);
       if (audMatch) {
         const targetId = `audio:${audMatch[1].toUpperCase()}`;
         if (truth.items[targetId]) {
@@ -1248,6 +1355,7 @@ export function loadProjectTruth(
       }
     }
   }
+  }
 
   // Hydrate mediaUrl on all existing candidates
   for (const item of Object.values(truth.items)) {
@@ -1257,7 +1365,7 @@ export function loadProjectTruth(
   }
 
   computeStaleFlags(truth);
-  overlayDbSignals(workdir, projectDir, truth, outputs.credits);
+  overlayDbSignals(workdir, projectDir, truth, outputs.credits, outputs);
 
   if (autoMutated) {
     syncTruthWithCreditsAndMirror(workdir, projectDir, truth);
