@@ -445,11 +445,35 @@ function toMediaFile(projectName: string, assetsRoot: string, fullPath: string):
 
 function isStudioProjectDir(dir: string): boolean {
   return (
+    fs.existsSync(path.join(dir, 'movie_memory.db')) ||
     fs.existsSync(path.join(dir, 'SERIES_BIBLE.md')) ||
-    fs.existsSync(path.join(dir, 'scripts')) ||
-    fs.existsSync(path.join(dir, 'prompts')) ||
-    fs.existsSync(path.join(dir, 'assets'))
+    fs.existsSync(path.join(dir, 'prompts'))
   );
+}
+
+export function discoverProjectDirs(workdir: string): string[] {
+  if (!fs.existsSync(workdir)) return [];
+  const dirs: string[] = [];
+  for (const entry of fs.readdirSync(workdir, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.name.startsWith('.') || entry.name === 'node_modules' || entry.name === 'target') {
+      continue;
+    }
+    const pDir = path.join(workdir, entry.name);
+    if (isStudioProjectDir(pDir)) {
+      dirs.push(pDir);
+      continue;
+    }
+    try {
+      for (const sub of fs.readdirSync(pDir, { withFileTypes: true })) {
+        if (!sub.isDirectory() || sub.name.startsWith('.') || sub.name === 'node_modules' || sub.name === 'target') continue;
+        const subDir = path.join(pDir, sub.name);
+        if (isStudioProjectDir(subDir)) dirs.push(subDir);
+      }
+    } catch {
+      // ignore unreadable subdirs
+    }
+  }
+  return dirs;
 }
 
 function estimateTotalShots(pDir: string, scripts: string[], prompts: string[], frame0Count: number): number {
@@ -510,7 +534,7 @@ export function discoverProjects(workdir: string): ProjectSummary[] {
   const candidates: { name: string; dir: string }[] = [];
 
   for (const entry of entries) {
-    if (!entry.isDirectory() || entry.name.startsWith('.') || entry.name === 'node_modules') {
+    if (!entry.isDirectory() || entry.name.startsWith('.') || entry.name === 'node_modules' || entry.name === 'target') {
       continue;
     }
     const pDir = path.join(workdir, entry.name);
