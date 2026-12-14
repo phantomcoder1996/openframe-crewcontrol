@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadProjectCredits, resolveSafeChild, saveProjectCredits } from './parsers.js';
+import { loadProjectCredits, resolveCliPath, resolveSafeChild, saveProjectCredits } from './parsers.js';
 import type {
   AgentId,
   ProjectOutputs,
@@ -270,15 +270,6 @@ export function buildTruthAssemblePayload(truth: ProjectTruth, language?: string
     null,
     2
   );
-}
-
-function resolveCliPath(workdir: string): string | null {
-  const cliCandidates = [
-    path.join(workdir, '.agents', 'plugins', 'openframe-animation-harness', 'tools', 'studio_toolkit', 'cli.py'),
-    path.join(workdir, '.agents', 'plugins', 'antigravity-animation-studio', 'tools', 'studio_toolkit', 'cli.py'),
-    path.join(workdir, '.agents', 'tools', 'studio_toolkit', 'cli.py'),
-  ];
-  return cliCandidates.find((p) => fs.existsSync(p)) || null;
 }
 
 const dbQueryCache = new Map<string, { mtimeMs: number; cliMtimeMs: number; data: unknown }>();

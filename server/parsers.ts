@@ -73,16 +73,35 @@ export function resolveSafeChild(root: string, rel: string): string {
   return target;
 }
 
+export function getPluginCandidates(workdir: string): string[] {
+  const home = os.homedir();
+  const envPlugin = process.env.OPENFRAME_PLUGIN_DIR?.trim();
+  const raw = [
+    ...(envPlugin ? [path.resolve(envPlugin)] : []),
+    path.join(workdir, '.agents', 'plugins', 'openframe-animation-harness'),
+    path.join(workdir, '.agents', 'plugins', 'antigravity-animation-studio'),
+    path.join(workdir, '.agents'),
+    path.join(home, '.gemini', 'config', 'plugins', 'openframe-animation-harness'),
+    path.join(home, '.gemini', 'config', 'plugins', 'antigravity-animation-studio'),
+    path.join(home, '.gemini', 'antigravity-cli', 'plugins', 'openframe-animation-harness'),
+    path.join(home, '.agents', 'plugins', 'openframe-animation-harness'),
+  ];
+  return Array.from(new Set(raw));
+}
+
+export function resolveCliPath(workdir: string): string | null {
+  for (const base of getPluginCandidates(workdir)) {
+    const cli = path.join(base, 'tools', 'studio_toolkit', 'cli.py');
+    if (fs.existsSync(cli)) return cli;
+  }
+  return null;
+}
+
 export function resolveAgentsAndSkillsRoots(workdir: string): {
   agentsRoot: string | null;
   skillsRoot: string | null;
 } {
-  const candidates = [
-    path.join(workdir, '.agents', 'plugins', 'openframe-animation-harness'),
-    path.join(workdir, '.agents', 'plugins', 'antigravity-animation-studio'),
-    path.join(workdir, '.agents'),
-    workdir,
-  ];
+  const candidates = [...getPluginCandidates(workdir), workdir];
 
   let agentsRoot: string | null = null;
   let skillsRoot: string | null = null;

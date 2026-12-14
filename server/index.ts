@@ -10,6 +10,7 @@ import {
   invalidateProjectCache,
   loadProjectOutputs,
   loadStudioGraph,
+  resolveCliPath,
   resolveSafeChild,
   saveProjectCredits,
   updateAgentSkillsOnDisk,
@@ -27,15 +28,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.resolve(__dirname, '..', 'dist');
 const execFileAsync = promisify(execFile);
 
-function resolveCliPath(workdir: string): string {
-  const candidates = [
-    path.join(workdir, '.agents', 'plugins', 'openframe-animation-harness', 'tools', 'studio_toolkit', 'cli.py'),
-    path.join(workdir, '.agents', 'plugins', 'antigravity-animation-studio', 'tools', 'studio_toolkit', 'cli.py'),
-    path.join(workdir, '.agents', 'tools', 'studio_toolkit', 'cli.py'),
-  ];
-  const found = candidates.find((p) => fs.existsSync(p));
+function requireCliPath(workdir: string): string {
+  const found = resolveCliPath(workdir);
   if (!found) {
-    throw new Error('studio_toolkit/cli.py not found in workdir');
+    throw new Error('studio_toolkit/cli.py not found in workdir or global plugin directories');
   }
   return found;
 }
@@ -275,7 +271,7 @@ app.get('/api/project/db', async (req, res) => {
     }
     const projectRoot = resolveSafeChild(activeWorkdir, projectName);
     const dbPath = path.join(projectRoot, 'movie_memory.db');
-    const cliPath = resolveCliPath(activeWorkdir);
+    const cliPath = requireCliPath(activeWorkdir);
     const q = String(req.query.q || '');
     const statusFilter = String(req.query.status || 'all');
 
@@ -306,7 +302,7 @@ app.post('/api/project/db/update', async (req, res) => {
     }
     const projectRoot = resolveSafeChild(activeWorkdir, projectName);
     const dbPath = path.join(projectRoot, 'movie_memory.db');
-    const cliPath = resolveCliPath(activeWorkdir);
+    const cliPath = requireCliPath(activeWorkdir);
 
     const { type, id, status, note, startFrame, endFrame, video, mediaUri, title } = req.body || {};
     if (!type || !id) {
@@ -377,7 +373,7 @@ app.post('/api/project/audio/record', async (req, res) => {
     }
 
     const dbPath = path.join(projectRoot, 'movie_memory.db');
-    const cliPath = resolveCliPath(activeWorkdir);
+    const cliPath = requireCliPath(activeWorkdir);
     const { stdout } = await execFileAsync('python3', [
       cliPath,
       'db-record-audio',
@@ -417,7 +413,7 @@ app.post('/api/project/db/sync', async (req, res) => {
     }
     const projectRoot = resolveSafeChild(activeWorkdir, projectName);
     const dbPath = path.join(projectRoot, 'movie_memory.db');
-    const cliPath = resolveCliPath(activeWorkdir);
+    const cliPath = requireCliPath(activeWorkdir);
 
     await execFileAsync('python3', [cliPath, 'truth-sync-db', projectRoot, '--db', dbPath]);
     const { stdout } = await execFileAsync('python3', [cliPath, 'db-query', '--db', dbPath]);
@@ -444,7 +440,7 @@ app.get('/api/project/db/export', async (req, res) => {
     }
     const projectRoot = resolveSafeChild(activeWorkdir, projectName);
     const dbPath = path.join(projectRoot, 'movie_memory.db');
-    const cliPath = resolveCliPath(activeWorkdir);
+    const cliPath = requireCliPath(activeWorkdir);
     await execFileAsync('python3', [cliPath, 'db-export-json', '--db', dbPath]);
     const jsonPath = path.join(projectRoot, 'movie_memory_db.json');
     res.setHeader('Content-Disposition', `attachment; filename="${projectName}_movie_memory_db.json"`);
