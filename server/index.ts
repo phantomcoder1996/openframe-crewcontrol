@@ -11,6 +11,7 @@ import {
   loadProjectOutputs,
   loadStudioGraph,
   resolveCliPath,
+  resolveProjectDir,
   resolveSafeChild,
   saveProjectCredits,
   updateAgentSkillsOnDisk,
@@ -269,7 +270,7 @@ app.get('/api/project/db', async (req, res) => {
       res.status(400).json({ error: 'project query parameter is required' });
       return;
     }
-    const projectRoot = resolveSafeChild(activeWorkdir, projectName);
+    const projectRoot = resolveProjectDir(activeWorkdir, projectName);
     const dbPath = path.join(projectRoot, 'movie_memory.db');
     const cliPath = requireCliPath(activeWorkdir);
     const q = String(req.query.q || '');
@@ -300,7 +301,7 @@ app.post('/api/project/db/update', async (req, res) => {
       res.status(400).json({ error: 'project is required' });
       return;
     }
-    const projectRoot = resolveSafeChild(activeWorkdir, projectName);
+    const projectRoot = resolveProjectDir(activeWorkdir, projectName);
     const dbPath = path.join(projectRoot, 'movie_memory.db');
     const cliPath = requireCliPath(activeWorkdir);
 
@@ -346,7 +347,7 @@ app.post('/api/project/audio/record', async (req, res) => {
       return;
     }
 
-    const projectRoot = resolveSafeChild(activeWorkdir, projectName);
+    const projectRoot = resolveProjectDir(activeWorkdir, projectName);
     const dialogueDir = path.join(projectRoot, 'assets', 'audio', 'dialogue');
     fs.mkdirSync(dialogueDir, { recursive: true });
 
@@ -411,7 +412,7 @@ app.post('/api/project/db/sync', async (req, res) => {
       res.status(400).json({ error: 'project is required' });
       return;
     }
-    const projectRoot = resolveSafeChild(activeWorkdir, projectName);
+    const projectRoot = resolveProjectDir(activeWorkdir, projectName);
     const dbPath = path.join(projectRoot, 'movie_memory.db');
     const cliPath = requireCliPath(activeWorkdir);
 
@@ -438,7 +439,7 @@ app.get('/api/project/db/export', async (req, res) => {
       res.status(400).json({ error: 'project query parameter is required' });
       return;
     }
-    const projectRoot = resolveSafeChild(activeWorkdir, projectName);
+    const projectRoot = resolveProjectDir(activeWorkdir, projectName);
     const dbPath = path.join(projectRoot, 'movie_memory.db');
     const cliPath = requireCliPath(activeWorkdir);
     await execFileAsync('python3', [cliPath, 'db-export-json', '--db', dbPath]);
@@ -456,7 +457,7 @@ app.get('/api/media/:project/*', (req, res) => {
   try {
     const project = req.params.project;
     const relPath = (req.params as unknown as Record<string, string>)[0] || '';
-    const projectRoot = resolveSafeChild(activeWorkdir, project);
+    const projectRoot = resolveProjectDir(activeWorkdir, project);
     const assetsRoot = path.resolve(projectRoot, 'assets');
     const target = resolveSafeChild(assetsRoot, relPath);
 

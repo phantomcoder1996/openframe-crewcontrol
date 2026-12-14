@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadProjectCredits, resolveCliPath, resolveSafeChild, saveProjectCredits } from './parsers.js';
+import { loadProjectCredits, resolveCliPath, resolveProjectDir, saveProjectCredits } from './parsers.js';
 import type {
   AgentId,
   ProjectOutputs,
@@ -1028,7 +1028,7 @@ export function loadProjectTruth(
   projectName: string,
   outputs: Omit<ProjectOutputs, 'truth' | 'truthAssembleJson'>
 ): ProjectTruth {
-  const projectDir = resolveSafeChild(workdir, projectName);
+  const projectDir = resolveProjectDir(workdir, projectName);
   const hasDb = fs.existsSync(path.join(projectDir, 'movie_memory.db'));
   const truthPath = path.join(projectDir, 'STUDIO_TRUTH.json');
   const now = new Date().toISOString();
@@ -1371,7 +1371,7 @@ export function applyTruthAction(
   outputs: Omit<ProjectOutputs, 'truth' | 'truthAssembleJson'>,
   payload: TruthActionPayload
 ): { truth: ProjectTruth; highlightAgent?: AgentId; summaryMessage: string } {
-  const projectDir = resolveSafeChild(workdir, projectName);
+  const projectDir = resolveProjectDir(workdir, projectName);
   const truth = loadProjectTruth(workdir, projectName, outputs);
   const now = new Date().toISOString();
   let highlightAgent: AgentId | undefined;

@@ -451,8 +451,16 @@ function isStudioProjectDir(dir: string): boolean {
   );
 }
 
+export function resolveProjectDir(workdir: string, projectName: string): string {
+  if (isStudioProjectDir(workdir) && projectName === path.basename(workdir)) {
+    return workdir;
+  }
+  return resolveSafeChild(workdir, projectName);
+}
+
 export function discoverProjectDirs(workdir: string): string[] {
   if (!fs.existsSync(workdir)) return [];
+  if (isStudioProjectDir(workdir)) return [workdir];
   const dirs: string[] = [];
   for (const entry of fs.readdirSync(workdir, { withFileTypes: true })) {
     if (!entry.isDirectory() || entry.name.startsWith('.') || entry.name === 'node_modules' || entry.name === 'target') {
@@ -533,22 +541,26 @@ export function discoverProjects(workdir: string): ProjectSummary[] {
   const entries = fs.readdirSync(workdir, { withFileTypes: true });
   const candidates: { name: string; dir: string }[] = [];
 
-  for (const entry of entries) {
-    if (!entry.isDirectory() || entry.name.startsWith('.') || entry.name === 'node_modules' || entry.name === 'target') {
-      continue;
-    }
-    const pDir = path.join(workdir, entry.name);
-    if (isStudioProjectDir(pDir)) {
-      candidates.push({ name: entry.name, dir: pDir });
-      continue;
-    }
-    // Discover 1-level-nested versioned project folders (e.g. DayInTheLifeArchive/v1)
-    const subEntries = fs.readdirSync(pDir, { withFileTypes: true });
-    for (const sub of subEntries) {
-      if (!sub.isDirectory() || sub.name.startsWith('.')) continue;
-      const subDir = path.join(pDir, sub.name);
-      if (isStudioProjectDir(subDir)) {
-        candidates.push({ name: `${entry.name}/${sub.name}`, dir: subDir });
+  if (isStudioProjectDir(workdir)) {
+    candidates.push({ name: path.basename(workdir), dir: workdir });
+  } else {
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.name.startsWith('.') || entry.name === 'node_modules' || entry.name === 'target') {
+        continue;
+      }
+      const pDir = path.join(workdir, entry.name);
+      if (isStudioProjectDir(pDir)) {
+        candidates.push({ name: entry.name, dir: pDir });
+        continue;
+      }
+      // Discover 1-level-nested versioned project folders (e.g. DayInTheLifeArchive/v1)
+      const subEntries = fs.readdirSync(pDir, { withFileTypes: true });
+      for (const sub of subEntries) {
+        if (!sub.isDirectory() || sub.name.startsWith('.')) continue;
+        const subDir = path.join(pDir, sub.name);
+        if (isStudioProjectDir(subDir)) {
+          candidates.push({ name: `${entry.name}/${sub.name}`, dir: subDir });
+        }
       }
     }
   }
@@ -1238,7 +1250,7 @@ export function loadProjectOutputs(workdir: string, projectName: string): Projec
   if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
     return cached.data;
   }
-  const projectDir = resolveSafeChild(workdir, projectName);
+  const projectDir = resolveProjectDir(workdir, projectName);
   if (!fs.existsSync(projectDir) || !fs.statSync(projectDir).isDirectory()) {
     throw new Error(`Project not found: ${projectName}`);
   }
@@ -1584,7 +1596,7 @@ export function saveProjectCredits(
   projectName: string,
   credits: ProjectCredits
 ): ProjectCredits {
-  const projectDir = resolveSafeChild(workdir, projectName);
+  const projectDir = resolveProjectDir(workdir, projectName);
   if (!fs.existsSync(projectDir)) {
     throw new Error(`Project not found: ${projectName}`);
   }
