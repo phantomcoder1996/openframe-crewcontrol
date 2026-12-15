@@ -73,16 +73,35 @@ export function resolveSafeChild(root: string, rel: string): string {
   return target;
 }
 
+export function getPluginCandidates(workdir: string): string[] {
+  const home = os.homedir();
+  const envPlugin = process.env.OPENFRAME_PLUGIN_DIR?.trim();
+  const raw = [
+    ...(envPlugin ? [path.resolve(envPlugin)] : []),
+    path.join(workdir, '.agents', 'plugins', 'openframe-animation-harness'),
+    path.join(workdir, '.agents', 'plugins', 'antigravity-animation-studio'),
+    path.join(workdir, '.agents'),
+    path.join(home, '.gemini', 'config', 'plugins', 'openframe-animation-harness'),
+    path.join(home, '.gemini', 'config', 'plugins', 'antigravity-animation-studio'),
+    path.join(home, '.gemini', 'antigravity-cli', 'plugins', 'openframe-animation-harness'),
+    path.join(home, '.agents', 'plugins', 'openframe-animation-harness'),
+  ];
+  return Array.from(new Set(raw));
+}
+
+export function resolveCliPath(workdir: string): string | null {
+  for (const base of getPluginCandidates(workdir)) {
+    const cli = path.join(base, 'tools', 'studio_toolkit', 'cli.py');
+    if (fs.existsSync(cli)) return cli;
+  }
+  return null;
+}
+
 export function resolveAgentsAndSkillsRoots(workdir: string): {
   agentsRoot: string | null;
   skillsRoot: string | null;
 } {
-  const candidates = [
-    path.join(workdir, '.agents', 'plugins', 'openframe-animation-harness'),
-    path.join(workdir, '.agents', 'plugins', 'antigravity-animation-studio'),
-    path.join(workdir, '.agents'),
-    workdir,
-  ];
+  const candidates = [...getPluginCandidates(workdir), workdir];
 
   let agentsRoot: string | null = null;
   let skillsRoot: string | null = null;
@@ -426,11 +445,43 @@ function toMediaFile(projectName: string, assetsRoot: string, fullPath: string):
 
 function isStudioProjectDir(dir: string): boolean {
   return (
+    fs.existsSync(path.join(dir, 'movie_memory.db')) ||
     fs.existsSync(path.join(dir, 'SERIES_BIBLE.md')) ||
-    fs.existsSync(path.join(dir, 'scripts')) ||
-    fs.existsSync(path.join(dir, 'prompts')) ||
-    fs.existsSync(path.join(dir, 'assets'))
+    fs.existsSync(path.join(dir, 'prompts'))
   );
+}
+
+export function resolveProjectDir(workdir: string, projectName: string): string {
+  if (isStudioProjectDir(workdir) && projectName === path.basename(workdir)) {
+    return workdir;
+  }
+  return resolveSafeChild(workdir, projectName);
+}
+
+export function discoverProjectDirs(workdir: string): string[] {
+  if (!fs.existsSync(workdir)) return [];
+  if (isStudioProjectDir(workdir)) return [workdir];
+  const dirs: string[] = [];
+  for (const entry of fs.readdirSync(workdir, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.name.startsWith('.') || entry.name === 'node_modules' || entry.name === 'target') {
+      continue;
+    }
+    const pDir = path.join(workdir, entry.name);
+    if (isStudioProjectDir(pDir)) {
+      dirs.push(pDir);
+      continue;
+    }
+    try {
+      for (const sub of fs.readdirSync(pDir, { withFileTypes: true })) {
+        if (!sub.isDirectory() || sub.name.startsWith('.') || sub.name === 'node_modules' || sub.name === 'target') continue;
+        const subDir = path.join(pDir, sub.name);
+        if (isStudioProjectDir(subDir)) dirs.push(subDir);
+      }
+    } catch {
+      // ignore unreadable subdirs
+    }
+  }
+  return dirs;
 }
 
 function estimateTotalShots(pDir: string, scripts: string[], prompts: string[], frame0Count: number): number {
@@ -446,7 +497,7 @@ function estimateTotalShots(pDir: string, scripts: string[], prompts: string[], 
   for (const sFile of prioritizedScripts) {
     const full = path.join(scriptsDir, sFile);
     if (!fs.statSync(full).isFile()) continue;
-    const matches = fs.readFileSync(full, 'utf-8').match(/SCENE_\d+[A-Z]*_SHOT_\d+/gi);
+    const matches = fs.readFileSync(full, 'utf-8').match(/(?:EP\d+_)?SCENE_\d+[A-Z]*_SHOT_\d+/gi);
     if (matches && matches.length > 0) {
       return new Set(matches).size;
     }
@@ -454,9 +505,9 @@ function estimateTotalShots(pDir: string, scripts: string[], prompts: string[], 
 
   // 2. Fallback to keyframe or video prompt markdowns
   for (const pName of ['03_keyframe_and_storyboard_prompts.md', '04_cinematographer_video_prompts.md']) {
-    const pMatch = prompts.find((p) => p.includes(pName.replace(/\.md$/, '')) || p === pName);
+    const pMatch = prompts.find((p) => p.includes(pName.replace(/\.md$/, '')) || path.basename(p) === pName);
     if (pMatch) {
-      const matches = fs.readFileSync(path.join(promptsDir, pMatch), 'utf-8').match(/SCENE_\d+[A-Z]*_SHOT_\d+/gi);
+      const matches = fs.readFileSync(path.join(promptsDir, pMatch), 'utf-8').match(/(?:EP\d+_)?SCENE_\d+[A-Z]*_SHOT_\d+/gi);
       if (matches && matches.length > 0) {
         return new Set(matches).size;
       }
@@ -490,22 +541,26 @@ export function discoverProjects(workdir: string): ProjectSummary[] {
   const entries = fs.readdirSync(workdir, { withFileTypes: true });
   const candidates: { name: string; dir: string }[] = [];
 
-  for (const entry of entries) {
-    if (!entry.isDirectory() || entry.name.startsWith('.') || entry.name === 'node_modules') {
-      continue;
-    }
-    const pDir = path.join(workdir, entry.name);
-    if (isStudioProjectDir(pDir)) {
-      candidates.push({ name: entry.name, dir: pDir });
-      continue;
-    }
-    // Discover 1-level-nested versioned project folders (e.g. DayInTheLifeArchive/v1)
-    const subEntries = fs.readdirSync(pDir, { withFileTypes: true });
-    for (const sub of subEntries) {
-      if (!sub.isDirectory() || sub.name.startsWith('.')) continue;
-      const subDir = path.join(pDir, sub.name);
-      if (isStudioProjectDir(subDir)) {
-        candidates.push({ name: `${entry.name}/${sub.name}`, dir: subDir });
+  if (isStudioProjectDir(workdir)) {
+    candidates.push({ name: path.basename(workdir), dir: workdir });
+  } else {
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.name.startsWith('.') || entry.name === 'node_modules' || entry.name === 'target') {
+        continue;
+      }
+      const pDir = path.join(workdir, entry.name);
+      if (isStudioProjectDir(pDir)) {
+        candidates.push({ name: entry.name, dir: pDir });
+        continue;
+      }
+      // Discover 1-level-nested versioned project folders (e.g. DayInTheLifeArchive/v1)
+      const subEntries = fs.readdirSync(pDir, { withFileTypes: true });
+      for (const sub of subEntries) {
+        if (!sub.isDirectory() || sub.name.startsWith('.')) continue;
+        const subDir = path.join(pDir, sub.name);
+        if (isStudioProjectDir(subDir)) {
+          candidates.push({ name: `${entry.name}/${sub.name}`, dir: subDir });
+        }
       }
     }
   }
@@ -519,16 +574,12 @@ export function discoverProjects(workdir: string): ProjectSummary[] {
     const assetsDir = path.join(pDir, 'assets');
 
     const scripts = fs.existsSync(scriptsDir)
-      ? fs
-          .readdirSync(scriptsDir, { withFileTypes: true })
-          .filter((d) => d.isFile() && !d.name.startsWith('.') && /\.(txt|md)$/i.test(d.name))
-          .map((d) => d.name)
+      ? listFilesRecursive(scriptsDir, ['.txt', '.md'])
+          .map((f) => path.relative(scriptsDir, f))
+          .filter((rel) => !path.basename(rel).startsWith('.'))
       : [];
     const prompts = fs.existsSync(promptsDir)
-      ? fs
-          .readdirSync(promptsDir, { withFileTypes: true })
-          .filter((d) => d.isFile() && d.name.endsWith('.md'))
-          .map((d) => d.name)
+      ? listFilesRecursive(promptsDir, ['.md']).map((f) => path.relative(promptsDir, f))
       : [];
 
     const rootImgs = fs.existsSync(assetsDir)
@@ -540,17 +591,30 @@ export function discoverProjects(workdir: string): ProjectSummary[] {
     const keyframeFiles = listFilesRecursive(path.join(assetsDir, 'keyframes'), IMG_EXTS);
     const frame0Set = new Set(
       keyframeFiles
-        .map((f) => path.basename(f).match(/^(SCENE_\d+[A-Z]*_SHOT_\d+)_frame_0(?:(?:__|_|-)[^.]+)?\./i)?.[1]?.toUpperCase())
+        .map((f) =>
+          path
+            .basename(f)
+            .match(/^((?:EP\d+_)?SCENE_\d+[A-Z]*_SHOT_\d+)_frame_0(?:(?:__|_|-)[^.]+)?\./i)?.[1]
+            ?.toUpperCase()
+        )
         .filter((x): x is string => Boolean(x))
     );
     const frameNSet = new Set(
       keyframeFiles
-        .map((f) => path.basename(f).match(/^(SCENE_\d+[A-Z]*_SHOT_\d+)_frame_N(?:(?:__|_|-)[^.]+)?\./i)?.[1]?.toUpperCase())
+        .map((f) =>
+          path
+            .basename(f)
+            .match(/^((?:EP\d+_)?SCENE_\d+[A-Z]*_SHOT_\d+)_frame_N(?:(?:__|_|-)[^.]+)?\./i)?.[1]
+            ?.toUpperCase()
+        )
         .filter((x): x is string => Boolean(x))
     );
     const frame0Count = frame0Set.size;
     const frameNCount = frameNSet.size;
-    const videoFiles = listFilesRecursive(path.join(assetsDir, 'videos'), VID_EXTS);
+    const videoFiles = [
+      ...listFilesRecursive(path.join(assetsDir, 'videos'), VID_EXTS),
+      ...listFilesRecursive(path.join(assetsDir, 'renders'), VID_EXTS),
+    ];
     const audioFiles = listFilesRecursive(path.join(assetsDir, 'audio'), AUD_EXTS);
 
     const totalShots = estimateTotalShots(pDir, scripts, prompts, frame0Count);
@@ -938,7 +1002,7 @@ export function parseKeyframesMarkdown(raw: string): Map<string, Partial<Keyfram
 
   // 1. Parse Quick-Batch 14-Shot Storyboard Prompts if present (e.g. DayInTheLifeArchive/v1)
   const storyboardMatches = raw.matchAll(
-    /^\d+\.\s+\*\*`(SCENE_\d+[A-Z]*_SHOT_\d+)`[^*]*\*\*\s*(.+)$/gm
+    /^\d+\.\s+\*\*`((?:EP\d+_)?SCENE_\d+[A-Z]*_SHOT_\d+)`[^*]*\*\*\s*(.+)$/gm
   );
   for (const m of storyboardMatches) {
     const shotId = m[1].toUpperCase();
@@ -947,11 +1011,13 @@ export function parseKeyframesMarkdown(raw: string): Map<string, Partial<Keyfram
     result.set(shotId, existing);
   }
 
-  // 2. Parse per-shot Frame 0 / Frame N sections (both v2 `### 1. `SCENE_...`` and v1 `#### Shot 1: `SCENE_...``)
-  const sections = raw.split(/\r?\n(?=(?:###\s+\d+\.|####\s+Shot\s+\d+:)\s+`SCENE_\d+[A-Z]*_SHOT_\d+`)/);
+  // 2. Parse per-shot Frame 0 / Frame N sections (v2 `### 1. ...`, v1 `#### Shot 1: ...`, episodic `### Shot 1 — ...`)
+  const sections = raw.split(
+    /\r?\n(?=(?:###\s+(?:\d+\.|Shot\s+\d+\s*[—:-])|####\s+Shot\s+\d+:)\s+`(?:EP\d+_)?SCENE_\d+[A-Z]*_SHOT_\d+`)/
+  );
   for (const sec of sections) {
     const headerMatch = sec.match(
-      /^(?:###\s+\d+\.|####\s+Shot\s+\d+:)\s+`(SCENE_\d+[A-Z]*_SHOT_\d+)`(?:\s*\(([^)]+)\))?/
+      /^(?:###\s+(?:\d+\.|Shot\s+\d+\s*[—:-])|####\s+Shot\s+\d+:)\s+`((?:EP\d+_)?SCENE_\d+[A-Z]*_SHOT_\d+)`(?:\s*\(([^)]+)\))?/
     );
     if (!headerMatch) continue;
     const shotId = headerMatch[1].toUpperCase();
@@ -959,8 +1025,12 @@ export function parseKeyframesMarkdown(raw: string): Map<string, Partial<Keyfram
     const duration = metaStr.match(/Duration:\s*`?([^|`)]+)`?/i)?.[1]?.trim();
     const sceneIndex = metaStr.match(/Scene Index:\s*`?(\d+)`?/i)?.[1]?.trim();
 
-    const frame0SplitIdx = sec.search(/\r?\n#{4,5}\s+(?:Pass 3A\b|`SCENE_\d+[A-Z]*_SHOT_\d+`\s*—\s*Start Frame)/i);
-    const frameNSplitIdx = sec.search(/\r?\n#{4,5}\s+(?:Pass 3B\b|`SCENE_\d+[A-Z]*_SHOT_\d+`\s*—\s*End Frame)/i);
+    const frame0SplitIdx = sec.search(
+      /\r?\n#{4,5}\s+(?:Pass 3A\b|`(?:EP\d+_)?SCENE_\d+[A-Z]*_SHOT_\d+(?:_frame_0`|`\s*—\s*Start Frame))/i
+    );
+    const frameNSplitIdx = sec.search(
+      /\r?\n#{4,5}\s+(?:Pass 3B\b|`(?:EP\d+_)?SCENE_\d+[A-Z]*_SHOT_\d+(?:_frame_N`|`\s*—\s*End Frame))/i
+    );
 
     let frame0Sub = '';
     let frameNSub = '';
@@ -999,13 +1069,13 @@ export function parseKeyframesMarkdown(raw: string): Map<string, Partial<Keyfram
 function parseVideoPromptsMarkdown(raw: string, videos: MediaFile[]): VideoPromptItem[] {
   if (!raw.trim()) return [];
   const items: VideoPromptItem[] = [];
-  const sections = raw.split(/\r?\n(?=###\s+(?:\d+\.\s+)?`SCENE_\d+[A-Z]*_SHOT_\d+`)/);
+  const sections = raw.split(/\r?\n(?=###\s+(?:\d+\.\s+|Shot\s+\d+\s*[—:-]\s*)?`(?:EP\d+_)?SCENE_\d+[A-Z]*_SHOT_\d+`)/);
 
   for (const sec of sections) {
     // Format A (v2): ### 1. `SCENE_01_SHOT_01` (`Veo 3.1 - Lite` | Flow: `8s`, Trim to `6.5s` | Join: ...)
-    const v2Header = sec.match(/^###\s+\d+\.\s+`(SCENE_\d+[A-Z]*_SHOT_\d+)`\s*\(([^)]+)\)/);
+    const v2Header = sec.match(/^###\s+(?:\d+\.\s+|Shot\s+\d+\s*[—:-]\s*)`((?:EP\d+_)?SCENE_\d+[A-Z]*_SHOT_\d+)`\s*\(([^)]+)\)/);
     // Format B (v1): ### `SCENE_01_SHOT_01` — Title (`9:00 AM`)
-    const v1Header = sec.match(/^###\s+`(SCENE_\d+[A-Z]*_SHOT_\d+)`\s*(?:—|-)\s*([^\r\n]+)/);
+    const v1Header = sec.match(/^###\s+`((?:EP\d+_)?SCENE_\d+[A-Z]*_SHOT_\d+)`\s*(?:—|-)\s*([^\r\n]+)/);
 
     if (!v2Header && !v1Header) continue;
 
@@ -1021,27 +1091,38 @@ function parseVideoPromptsMarkdown(raw: string, videos: MediaFile[]): VideoPromp
       const durationPart = (metaParts.find((p) => /Flow:|Trim|\d+s/i.test(p)) || '').replace(/`/g, '');
       const joinPart = metaParts.find((p) => /Join:/i.test(p))?.replace(/Join:\s*/i, '').replace(/`/g, '') || '';
 
-      const fullMatch = sec.match(/\*\*Full Technical Video Prompt[^:]*:\*\*\s*\r?\n\s*```text\r?\n([\s\S]*?)```/);
+      const fullMatch = sec.match(/\*\*(?:Full Technical Video Prompt[^:]*|\[FLOW COMPOSER PROMPT\]):\*\*\s*\r?\n\s*```text\r?\n([\s\S]*?)```/);
       const flowExecMatch = sec.match(/`\[FLOW COMPOSER EXECUTION\]`:\*\*\s*\r?\n\s*```text\r?\n([\s\S]*?)```/);
       const flowBlock = flowExecMatch ? flowExecMatch[1] : '';
       const parsedFlow = parseFlowExecutionBlock(flowBlock);
 
+      const bulletModel = sec.match(/model:\s*"([^"]+)"/i)?.[1]?.trim();
+      const bulletDur = sec.match(/duration:\s*(\d+)/i)?.[1];
+      const condMatch = sec.match(/\*\*Conditioning\s*\(`?(start_end_frames|start_frame_only|reference_images|chain_continue|text_only)`?\):/i)?.[1] as
+        | VideoPromptItem['conditioningMode']
+        | undefined;
+      const bulletFirstFrame = sec.match(/first_frame:\s*"([^"]+)"/i)?.[1]?.trim();
+      const bulletLastFrame = sec.match(/last_frame:\s*"([^"]+)"/i)?.[1]?.trim();
+
+      const resolvedModel = parsedFlow.model || bulletModel || headerModel;
       const flowDurFromHeader = durationPart.match(/Flow:\s*(\d+)s/i)?.[1];
       const flowDuration =
-        parsedFlow.flowDuration ?? (flowDurFromHeader ? Number.parseInt(flowDurFromHeader, 10) : 8);
+        parsedFlow.flowDuration ??
+        (flowDurFromHeader ? Number.parseInt(flowDurFromHeader, 10) : bulletDur ? Number.parseInt(bulletDur, 10) : 8);
 
       items.push({
         shotId,
-        title: `${shotId} (${parsedFlow.model || headerModel})`,
-        model: parsedFlow.model || headerModel,
+        title: `${shotId} (${resolvedModel})`,
+        model: resolvedModel,
         duration: durationPart || `${flowDuration}s`,
         flowDuration,
         resolution: parsedFlow.resolution,
         joinType: joinPart,
+        conditioningMode: condMatch,
         fullPrompt: fullMatch ? fullMatch[1].trim() : '',
         flowPrompt: parsedFlow.flowPrompt,
-        firstFrame: parsedFlow.firstFrame,
-        lastFrame: parsedFlow.lastFrame,
+        firstFrame: parsedFlow.firstFrame || bulletFirstFrame,
+        lastFrame: parsedFlow.lastFrame || bulletLastFrame,
         referenceImages: parsedFlow.referenceImages,
         onScreenText: parsedFlow.onScreenText,
         renderedVideo,
@@ -1157,9 +1238,10 @@ function parseSoundstageAssemblePayloads(raw: string): AssemblePayloadItem[] {
 }
 
 function shotSortKey(shotId: string): [number, number, string] {
-  const m = shotId.match(/SCENE_(\d+)(?:_SHOT_(\d+))?/i);
+  const m = shotId.match(/(?:EP(\d+)_)?SCENE_(\d+)(?:_SHOT_(\d+))?/i);
   if (!m) return [999, 999, shotId];
-  return [Number.parseInt(m[1], 10), Number.parseInt(m[2] || '0', 10), shotId];
+  const epOffset = m[1] ? Number.parseInt(m[1], 10) * 1000 : 0;
+  return [epOffset + Number.parseInt(m[2], 10), Number.parseInt(m[3] || '0', 10), shotId];
 }
 
 export function loadProjectOutputs(workdir: string, projectName: string): ProjectOutputs {
@@ -1168,7 +1250,7 @@ export function loadProjectOutputs(workdir: string, projectName: string): Projec
   if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
     return cached.data;
   }
-  const projectDir = resolveSafeChild(workdir, projectName);
+  const projectDir = resolveProjectDir(workdir, projectName);
   if (!fs.existsSync(projectDir) || !fs.statSync(projectDir).isDirectory()) {
     throw new Error(`Project not found: ${projectName}`);
   }
@@ -1177,55 +1259,63 @@ export function loadProjectOutputs(workdir: string, projectName: string): Projec
   const seriesBible = readIfExists(path.join(projectDir, 'SERIES_BIBLE.md'));
 
   const scriptsDir = path.join(projectDir, 'scripts');
-  const pickLatestScript = (pattern: RegExp, fallbackName: string): string => {
-    if (fs.existsSync(scriptsDir)) {
-      const matches = fs
-        .readdirSync(scriptsDir)
-        .filter((f) => pattern.test(f) && f.endsWith('.txt'))
-        .sort((a, b) => {
-          const va = Number(a.match(/-v(\d+)/i)?.[1] || 0);
-          const vb = Number(b.match(/-v(\d+)/i)?.[1] || 0);
-          if (vb !== va) return vb - va;
-          return fs.statSync(path.join(scriptsDir, b)).mtimeMs - fs.statSync(path.join(scriptsDir, a)).mtimeMs;
-        });
-      if (matches[0]) return readIfExists(path.join(scriptsDir, matches[0]));
-    }
-    return readIfExists(path.join(scriptsDir, fallbackName));
-  };
-  const englishRaw = pickLatestScript(/en|english/i, 'english-v2.txt');
-  const arabicRaw = pickLatestScript(/ar|arabic/i, 'arabic-v2.txt');
-
+  const scriptFiles: { name: string; lang?: string; content: string }[] = [];
+  const rawByLang: Record<string, string> = {};
   const byLang: Record<string, Record<string, ScriptShot>> = {};
+
+  const detectScriptLang = (relPath: string, content: string): string => {
+    const base = path.basename(relPath).replace(/\.(txt|md)$/i, '').replace(/-v\d+$/i, '').toLowerCase();
+    if (/beat[-_]?sheet/i.test(base)) return 'beat_sheet';
+    const suffixMatch = base.match(/(?:^|[-_])(en|ar|fr|es|de|ja|zh|ko|it|pt|ru|tr|hi)$/);
+    if (suffixMatch) return suffixMatch[1];
+    if (/^(en|english)(?:[-_]|$)/.test(base)) return 'en';
+    if (/^(ar|arabic)(?:[-_]|$)/.test(base)) return 'ar';
+    if (/^(fr|french)(?:[-_]|$)/.test(base)) return 'fr';
+    if (/^(es|spanish)(?:[-_]|$)/.test(base)) return 'es';
+    if (/^(de|german)(?:[-_]|$)/.test(base)) return 'de';
+    if (/[\u0600-\u06FF]/.test(content)) return 'ar';
+    return 'en';
+  };
+
   if (fs.existsSync(scriptsDir)) {
-    const langFromFile = (name: string): string => {
-      const base = name.replace(/\.txt$/i, '').replace(/-v\d+$/i, '').toLowerCase();
-      if (/^(en|english)/.test(base)) return 'en';
-      if (/^(ar|arabic)/.test(base)) return 'ar';
-      if (/^(fr|french)/.test(base)) return 'fr';
-      if (/^(es|spanish)/.test(base)) return 'es';
-      if (/^(de|german)/.test(base)) return 'de';
-      return base.split(/[-_]/)[0] || base;
-    };
-    const allTxt = fs.readdirSync(scriptsDir).filter((f) => f.endsWith('.txt'));
-    const grouped = new Map<string, string[]>();
-    for (const f of allTxt) {
-      const lang = langFromFile(f);
-      const arr = grouped.get(lang) || [];
-      arr.push(f);
-      grouped.set(lang, arr);
+    const allFiles = listFilesRecursive(scriptsDir, ['.txt', '.md']);
+    const grouped = new Map<string, { rel: string; full: string; content: string }[]>();
+
+    for (const full of allFiles) {
+      const rel = path.relative(scriptsDir, full).split(path.sep).join('/');
+      const content = readIfExists(full);
+      const lang = detectScriptLang(rel, content);
+      scriptFiles.push({ name: rel, lang, content });
+      if (lang !== 'beat_sheet') {
+        const arr = grouped.get(lang) || [];
+        arr.push({ rel, full, content });
+        grouped.set(lang, arr);
+      }
     }
-    for (const [lang, files] of grouped.entries()) {
-      files.sort((a, b) => {
-        const va = Number(a.match(/-v(\d+)/i)?.[1] || 0);
-        const vb = Number(b.match(/-v(\d+)/i)?.[1] || 0);
+
+    for (const [lang, items] of grouped.entries()) {
+      items.sort((a, b) => {
+        const aTxt = a.rel.endsWith('.txt') ? 0 : 1;
+        const bTxt = b.rel.endsWith('.txt') ? 0 : 1;
+        const va = Number(a.rel.match(/-v(\d+)/i)?.[1] || 0);
+        const vb = Number(b.rel.match(/-v(\d+)/i)?.[1] || 0);
         if (vb !== va) return vb - va;
-        return fs.statSync(path.join(scriptsDir, b)).mtimeMs - fs.statSync(path.join(scriptsDir, a)).mtimeMs;
+        if (aTxt !== bTxt) return aTxt - bTxt;
+        return fs.statSync(b.full).mtimeMs - fs.statSync(a.full).mtimeMs;
       });
-      const raw = readIfExists(path.join(scriptsDir, files[0]));
-      const shots = parseScriptFile(raw);
-      byLang[lang] = Object.fromEntries(shots.map((s) => [s.shotId, s]));
+      rawByLang[lang] = items[0].content;
+      const mergedShots: Record<string, ScriptShot> = {};
+      for (const it of items) {
+        for (const s of parseScriptFile(it.content)) {
+          if (!mergedShots[s.shotId]) mergedShots[s.shotId] = s;
+        }
+      }
+      byLang[lang] = mergedShots;
     }
   }
+
+  const englishRaw = rawByLang.en || '';
+  const arabicRaw = rawByLang.ar || '';
 
   const enShots = parseScriptFile(englishRaw);
   const arShots = parseScriptFile(arabicRaw);
@@ -1257,9 +1347,10 @@ export function loadProjectOutputs(workdir: string, projectName: string): Projec
   const keyframeFiles = listFilesRecursive(path.join(assetsDir, 'keyframes'), IMG_EXTS).map((f) =>
     toMediaFile(projectName, assetsDir, f)
   );
-  const videos = listFilesRecursive(path.join(assetsDir, 'videos'), VID_EXTS).map((f) =>
-    toMediaFile(projectName, assetsDir, f)
-  );
+  const videos = [
+    ...listFilesRecursive(path.join(assetsDir, 'videos'), VID_EXTS),
+    ...listFilesRecursive(path.join(assetsDir, 'renders'), VID_EXTS),
+  ].map((f) => toMediaFile(projectName, assetsDir, f));
   const audioFiles = listFilesRecursive(path.join(assetsDir, 'audio'), AUD_EXTS).map((f) =>
     toMediaFile(projectName, assetsDir, f)
   );
@@ -1267,10 +1358,10 @@ export function loadProjectOutputs(workdir: string, projectName: string): Projec
   const promptsDir = path.join(projectDir, 'prompts');
   const promptFiles: { name: string; content: string }[] = [];
   if (fs.existsSync(promptsDir)) {
-    for (const f of fs.readdirSync(promptsDir).filter((n) => n.endsWith('.md')).sort()) {
+    for (const full of listFilesRecursive(promptsDir, ['.md']).sort()) {
       promptFiles.push({
-        name: f,
-        content: fs.readFileSync(path.join(promptsDir, f), 'utf-8'),
+        name: path.relative(promptsDir, full),
+        content: fs.readFileSync(full, 'utf-8'),
       });
     }
   }
@@ -1285,7 +1376,7 @@ export function loadProjectOutputs(workdir: string, projectName: string): Projec
   // Build KeyframePair map from scripts (shot-level), keyframe markdown, video prompts, and rendered files
   const kfMap = new Map<string, KeyframePair>();
   for (const id of scriptShotIds) {
-    if (/^SCENE_\d+[A-Z]*_SHOT_\d+$/i.test(id)) {
+    if (/^(?:EP\d+_)?SCENE_\d+[A-Z]*_SHOT_\d+$/i.test(id)) {
       kfMap.set(id, { shotId: id });
     }
   }
@@ -1298,8 +1389,8 @@ export function loadProjectOutputs(workdir: string, projectName: string): Projec
     }
   }
   for (const kf of keyframeFiles) {
-    const m = kf.name.match(/^(SCENE_\d+[A-Z]*_SHOT_\d+)_frame_(0|N)(?:(?:__|_|-)[^.]+)?\./i);
-    const fallbackShot = kf.name.match(/(SCENE_\d+[A-Z]*_SHOT_\d+)/i)?.[1]?.toUpperCase();
+    const m = kf.name.match(/^((?:EP\d+_)?SCENE_\d+[A-Z]*_SHOT_\d+)_frame_(0|N)(?:(?:__|_|-)[^.]+)?\./i);
+    const fallbackShot = kf.name.match(/((?:EP\d+_)?SCENE_\d+[A-Z]*_SHOT_\d+)/i)?.[1]?.toUpperCase();
     const shotId = m ? m[1].toUpperCase() : fallbackShot || kf.name.replace(/\.[^.]+$/, '');
     const pair = kfMap.get(shotId) || { shotId };
     if (m && m[2].toUpperCase() === 'N') {
@@ -1329,6 +1420,8 @@ export function loadProjectOutputs(workdir: string, projectName: string): Projec
       arabicRaw,
       pairedShots,
       byLang,
+      rawByLang,
+      files: scriptFiles,
     },
     plates,
     keyframes,
@@ -1373,7 +1466,7 @@ function inferDefaultVideoCredits(videoMd: string, videoPrompts?: VideoPromptIte
       const costMatch = cols[4].match(/(\d+)\s*credits?/i);
       if (!costMatch) continue;
       const cost = Number(costMatch[1]);
-      const shotMatches = shotsCol.match(/SCENE_\d+[A-Z]*_SHOT_\d+/gi);
+      const shotMatches = shotsCol.match(/(?:EP\d+_)?SCENE_\d+[A-Z]*_SHOT_\d+/gi);
       if (shotMatches) {
         for (const s of shotMatches) {
           generations[`video:${s.toUpperCase()}`] = cost;
@@ -1513,7 +1606,7 @@ export function saveProjectCredits(
   projectName: string,
   credits: ProjectCredits
 ): ProjectCredits {
-  const projectDir = resolveSafeChild(workdir, projectName);
+  const projectDir = resolveProjectDir(workdir, projectName);
   if (!fs.existsSync(projectDir)) {
     throw new Error(`Project not found: ${projectName}`);
   }

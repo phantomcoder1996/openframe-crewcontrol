@@ -800,7 +800,7 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
       key: 'script',
       label: 'Script & Dual-Audio Sync',
       icon: <BookOpen className="h-4 w-4" />,
-      badge: outputs.scripts.pairedShots.length,
+      badge: outputs.scripts.pairedShots.length || outputs.scripts.files?.length || 0,
     },
     {
       key: 'plates',
@@ -1070,43 +1070,94 @@ export const OutputPlayground: React.FC<OutputPlaygroundProps> = ({
         {/* TAB 1: Script & Dual-Audio Sync */}
         {activeTab === 'script' && (
           <div className="space-y-3">
-            {(outputs.scripts.englishRaw || outputs.scripts.arabicRaw) && (
+            {(outputs.scripts.englishRaw || outputs.scripts.arabicRaw || (outputs.scripts.files?.length || 0) > 0) && (
               <div className="flex items-center justify-between">
                 <span className="text-xs text-[#2D2D30]/70">
-                  {outputs.scripts.pairedShots.length} synchronized units
+                  {outputs.scripts.pairedShots.length > 0
+                    ? `${outputs.scripts.pairedShots.length} synchronized units`
+                    : `${outputs.scripts.files?.length || 0} script document(s) in scripts/`}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setRawScriptMode((m) => !m)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#E1D9EC] bg-[#F7F6FA] px-2.5 py-1 text-xs font-medium text-[#2D2D30] hover:bg-[#E1D9EC]/40"
-                >
-                  <FileText className="h-3.5 w-3.5" />
-                  {rawScriptMode ? 'Structured Sync Cards' : 'View Raw Scripts'}
-                </button>
+                {outputs.scripts.pairedShots.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setRawScriptMode((m) => !m)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#E1D9EC] bg-[#F7F6FA] px-2.5 py-1 text-xs font-medium text-[#2D2D30] hover:bg-[#E1D9EC]/40"
+                  >
+                    <FileText className="h-3.5 w-3.5" />
+                    {rawScriptMode ? 'Structured Sync Cards' : 'View Raw Scripts'}
+                  </button>
+                )}
               </div>
             )}
 
             {rawScriptMode ? (
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                <div className="rounded-xl border border-[#E1D9EC] bg-[#F7F6FA] p-4">
-                  <div className="mb-2 font-mono text-xs font-semibold text-[#2D2D30]">
-                    English Script
-                  </div>
-                  <pre className="max-h-[540px] overflow-y-auto whitespace-pre-wrap font-mono text-xs leading-relaxed text-[#1E1E1E]">
-                    {outputs.scripts.englishRaw || 'No English script found.'}
-                  </pre>
-                </div>
-                <div className="rounded-xl border border-[#E1D9EC] bg-[#F7F6FA] p-4" dir="rtl">
-                  <div className="mb-2 font-mono text-xs font-semibold text-[#2D2D30]">
-                    النسخة العربية
-                  </div>
-                  <pre className="max-h-[540px] overflow-y-auto whitespace-pre-wrap text-xs leading-relaxed text-[#1E1E1E]">
-                    {outputs.scripts.arabicRaw || 'No Arabic script found.'}
-                  </pre>
-                </div>
+                {outputs.scripts.rawByLang && Object.keys(outputs.scripts.rawByLang).length > 0 ? (
+                  Object.entries(outputs.scripts.rawByLang).map(([lang, raw]) => (
+                    <div
+                      key={lang}
+                      className="rounded-xl border border-[#E1D9EC] bg-[#F7F6FA] p-4"
+                      dir={lang === 'ar' ? 'rtl' : undefined}
+                    >
+                      <div className="mb-2 font-mono text-xs font-semibold uppercase text-[#2D2D30]">
+                        {lang === 'ar' ? 'النسخة العربية (AR)' : `${lang.toUpperCase()} Script`}
+                      </div>
+                      <pre className="max-h-[540px] overflow-y-auto whitespace-pre-wrap font-mono text-xs leading-relaxed text-[#1E1E1E]">
+                        {raw}
+                      </pre>
+                    </div>
+                  ))
+                ) : (
+                  <>
+                    <div className="rounded-xl border border-[#E1D9EC] bg-[#F7F6FA] p-4">
+                      <div className="mb-2 font-mono text-xs font-semibold text-[#2D2D30]">
+                        English Script
+                      </div>
+                      <pre className="max-h-[540px] overflow-y-auto whitespace-pre-wrap font-mono text-xs leading-relaxed text-[#1E1E1E]">
+                        {outputs.scripts.englishRaw || 'No English script found.'}
+                      </pre>
+                    </div>
+                    <div className="rounded-xl border border-[#E1D9EC] bg-[#F7F6FA] p-4" dir="rtl">
+                      <div className="mb-2 font-mono text-xs font-semibold text-[#2D2D30]">
+                        النسخة العربية
+                      </div>
+                      <pre className="max-h-[540px] overflow-y-auto whitespace-pre-wrap text-xs leading-relaxed text-[#1E1E1E]">
+                        {outputs.scripts.arabicRaw || 'No Arabic script found.'}
+                      </pre>
+                    </div>
+                  </>
+                )}
               </div>
             ) : outputs.scripts.pairedShots.length === 0 ? (
-              <p className="text-sm text-[#2D2D30]/70">No paired script shots found in scripts/.</p>
+              (outputs.scripts.files?.length || 0) > 0 ? (
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                  {outputs.scripts.files!.map((sf) => (
+                    <div
+                      key={sf.name}
+                      className="rounded-xl border border-[#E1D9EC] bg-[#F7F6FA] p-4"
+                    >
+                      <div className="mb-2 flex items-center justify-between gap-2">
+                        <span className="font-mono text-xs font-semibold text-[#1E1E1E]">
+                          scripts/{sf.name}
+                        </span>
+                        {sf.lang && (
+                          <span className="rounded-full bg-[#2D2D30] px-2 py-0.5 font-mono text-[10px] font-semibold uppercase text-[#FFD700]">
+                            {sf.lang}
+                          </span>
+                        )}
+                      </div>
+                      <pre
+                        dir={sf.lang === 'ar' ? 'rtl' : undefined}
+                        className="max-h-[540px] overflow-y-auto whitespace-pre-wrap font-mono text-xs leading-relaxed text-[#1E1E1E]"
+                      >
+                        {sf.content}
+                      </pre>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-sm text-[#2D2D30]/70">No paired script shots found in scripts/.</p>
+              )
             ) : (
               outputs.scripts.pairedShots.map((pair) => (
                 <div

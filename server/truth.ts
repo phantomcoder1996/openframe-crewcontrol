@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadProjectCredits, resolveSafeChild, saveProjectCredits } from './parsers.js';
+import { loadProjectCredits, resolveCliPath, resolveProjectDir, saveProjectCredits } from './parsers.js';
 import type {
   AgentId,
   ProjectOutputs,
@@ -272,15 +272,6 @@ export function buildTruthAssemblePayload(truth: ProjectTruth, language?: string
   );
 }
 
-function resolveCliPath(workdir: string): string | null {
-  const cliCandidates = [
-    path.join(workdir, '.agents', 'plugins', 'openframe-animation-harness', 'tools', 'studio_toolkit', 'cli.py'),
-    path.join(workdir, '.agents', 'plugins', 'antigravity-animation-studio', 'tools', 'studio_toolkit', 'cli.py'),
-    path.join(workdir, '.agents', 'tools', 'studio_toolkit', 'cli.py'),
-  ];
-  return cliCandidates.find((p) => fs.existsSync(p)) || null;
-}
-
 const dbQueryCache = new Map<string, { mtimeMs: number; cliMtimeMs: number; data: unknown }>();
 
 function runDbQueryCached(workdir: string, dbPath: string): unknown {
@@ -466,7 +457,7 @@ function overlayDbSignals(
     item.status = dbToTruthStatus(canonical?.approvalStatus || preview?.approvalStatus) || 'draft';
   };
 
-  const projectName = path.relative(workdir, projectDir);
+  const projectName = path.relative(workdir, projectDir) || path.basename(projectDir);
   const assetTakesByAsset = new Map<string, NonNullable<typeof res.asset_takes>>();
   for (const at of res.asset_takes || []) {
     const arr = assetTakesByAsset.get(at.asset_id) || [];
@@ -1027,7 +1018,7 @@ function syncTruthWithCreditsAndMirror(workdir: string, projectDir: string, trut
         .filter(([k]) => k.startsWith(pref))
         .reduce((a, [, b]) => a + b, 0);
     }
-    const relProject = path.relative(workdir, projectDir);
+    const relProject = path.relative(workdir, projectDir) || path.basename(projectDir);
     saveProjectCredits(workdir, relProject, { stages, generations, details });
   }
 }
@@ -1037,7 +1028,7 @@ export function loadProjectTruth(
   projectName: string,
   outputs: Omit<ProjectOutputs, 'truth' | 'truthAssembleJson'>
 ): ProjectTruth {
-  const projectDir = resolveSafeChild(workdir, projectName);
+  const projectDir = resolveProjectDir(workdir, projectName);
   const hasDb = fs.existsSync(path.join(projectDir, 'movie_memory.db'));
   const truthPath = path.join(projectDir, 'STUDIO_TRUTH.json');
   const now = new Date().toISOString();
@@ -1380,7 +1371,7 @@ export function applyTruthAction(
   outputs: Omit<ProjectOutputs, 'truth' | 'truthAssembleJson'>,
   payload: TruthActionPayload
 ): { truth: ProjectTruth; highlightAgent?: AgentId; summaryMessage: string } {
-  const projectDir = resolveSafeChild(workdir, projectName);
+  const projectDir = resolveProjectDir(workdir, projectName);
   const truth = loadProjectTruth(workdir, projectName, outputs);
   const now = new Date().toISOString();
   let highlightAgent: AgentId | undefined;

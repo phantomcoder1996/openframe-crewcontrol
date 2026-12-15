@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import chokidar, { type FSWatcher } from 'chokidar';
 import type { Response } from 'express';
-import { AGENT_ORDER } from './parsers.js';
+import { AGENT_ORDER, discoverProjectDirs } from './parsers.js';
 import type { AgentId, StudioEvent } from './types.js';
 
 function inferAgentFromPath(filePath: string): AgentId {
@@ -171,10 +171,12 @@ export class StudioWatcher {
     this.stopFsWatcher();
 
     if (fs.existsSync(workdir)) {
-      this.fsWatcher = chokidar.watch(workdir, {
+      const projectDirs = discoverProjectDirs(workdir);
+      const watchTargets = projectDirs.length > 0 ? projectDirs : [workdir];
+      this.fsWatcher = chokidar.watch(watchTargets, {
         ignoreInitial: true,
-        depth: 6,
-        ignored: /(^|[/\\])(\.|node_modules|\.git|\.DS_Store)/,
+        depth: projectDirs.length > 0 ? 5 : 2,
+        ignored: /(^|[/\\])(\.|node_modules|target|dist|build|out|venv|__pycache__|\.DS_Store)/,
       });
 
       this.fsWatcher.on('all', (eventName, changedPath) => {
