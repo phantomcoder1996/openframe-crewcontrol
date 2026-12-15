@@ -313,6 +313,8 @@ export interface ProjectOutputs {
     arabicRaw: string;
     pairedShots: DualScriptPair[];
     byLang?: Record<string, Record<string, ScriptShot>>;
+    rawByLang?: Record<string, string>;
+    files?: { name: string; lang?: string; content: string }[];
   };
   plates: MediaFile[];
   keyframes: KeyframePair[];

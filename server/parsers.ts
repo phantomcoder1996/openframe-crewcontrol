@@ -1259,55 +1259,63 @@ export function loadProjectOutputs(workdir: string, projectName: string): Projec
   const seriesBible = readIfExists(path.join(projectDir, 'SERIES_BIBLE.md'));
 
   const scriptsDir = path.join(projectDir, 'scripts');
-  const pickLatestScript = (pattern: RegExp, fallbackName: string): string => {
-    if (fs.existsSync(scriptsDir)) {
-      const matches = fs
-        .readdirSync(scriptsDir)
-        .filter((f) => pattern.test(f) && f.endsWith('.txt'))
-        .sort((a, b) => {
-          const va = Number(a.match(/-v(\d+)/i)?.[1] || 0);
-          const vb = Number(b.match(/-v(\d+)/i)?.[1] || 0);
-          if (vb !== va) return vb - va;
-          return fs.statSync(path.join(scriptsDir, b)).mtimeMs - fs.statSync(path.join(scriptsDir, a)).mtimeMs;
-        });
-      if (matches[0]) return readIfExists(path.join(scriptsDir, matches[0]));
-    }
-    return readIfExists(path.join(scriptsDir, fallbackName));
-  };
-  const englishRaw = pickLatestScript(/en|english/i, 'english-v2.txt');
-  const arabicRaw = pickLatestScript(/ar|arabic/i, 'arabic-v2.txt');
-
+  const scriptFiles: { name: string; lang?: string; content: string }[] = [];
+  const rawByLang: Record<string, string> = {};
   const byLang: Record<string, Record<string, ScriptShot>> = {};
+
+  const detectScriptLang = (relPath: string, content: string): string => {
+    const base = path.basename(relPath).replace(/\.(txt|md)$/i, '').replace(/-v\d+$/i, '').toLowerCase();
+    if (/beat[-_]?sheet/i.test(base)) return 'beat_sheet';
+    const suffixMatch = base.match(/(?:^|[-_])(en|ar|fr|es|de|ja|zh|ko|it|pt|ru|tr|hi)$/);
+    if (suffixMatch) return suffixMatch[1];
+    if (/^(en|english)(?:[-_]|$)/.test(base)) return 'en';
+    if (/^(ar|arabic)(?:[-_]|$)/.test(base)) return 'ar';
+    if (/^(fr|french)(?:[-_]|$)/.test(base)) return 'fr';
+    if (/^(es|spanish)(?:[-_]|$)/.test(base)) return 'es';
+    if (/^(de|german)(?:[-_]|$)/.test(base)) return 'de';
+    if (/[\u0600-\u06FF]/.test(content)) return 'ar';
+    return 'en';
+  };
+
   if (fs.existsSync(scriptsDir)) {
-    const langFromFile = (name: string): string => {
-      const base = name.replace(/\.txt$/i, '').replace(/-v\d+$/i, '').toLowerCase();
-      if (/^(en|english)/.test(base)) return 'en';
-      if (/^(ar|arabic)/.test(base)) return 'ar';
-      if (/^(fr|french)/.test(base)) return 'fr';
-      if (/^(es|spanish)/.test(base)) return 'es';
-      if (/^(de|german)/.test(base)) return 'de';
-      return base.split(/[-_]/)[0] || base;
-    };
-    const allTxt = fs.readdirSync(scriptsDir).filter((f) => f.endsWith('.txt'));
-    const grouped = new Map<string, string[]>();
-    for (const f of allTxt) {
-      const lang = langFromFile(f);
-      const arr = grouped.get(lang) || [];
-      arr.push(f);
-      grouped.set(lang, arr);
+    const allFiles = listFilesRecursive(scriptsDir, ['.txt', '.md']);
+    const grouped = new Map<string, { rel: string; full: string; content: string }[]>();
+
+    for (const full of allFiles) {
+      const rel = path.relative(scriptsDir, full).split(path.sep).join('/');
+      const content = readIfExists(full);
+      const lang = detectScriptLang(rel, content);
+      scriptFiles.push({ name: rel, lang, content });
+      if (lang !== 'beat_sheet') {
+        const arr = grouped.get(lang) || [];
+        arr.push({ rel, full, content });
+        grouped.set(lang, arr);
+      }
     }
-    for (const [lang, files] of grouped.entries()) {
-      files.sort((a, b) => {
-        const va = Number(a.match(/-v(\d+)/i)?.[1] || 0);
-        const vb = Number(b.match(/-v(\d+)/i)?.[1] || 0);
+
+    for (const [lang, items] of grouped.entries()) {
+      items.sort((a, b) => {
+        const aTxt = a.rel.endsWith('.txt') ? 0 : 1;
+        const bTxt = b.rel.endsWith('.txt') ? 0 : 1;
+        const va = Number(a.rel.match(/-v(\d+)/i)?.[1] || 0);
+        const vb = Number(b.rel.match(/-v(\d+)/i)?.[1] || 0);
         if (vb !== va) return vb - va;
-        return fs.statSync(path.join(scriptsDir, b)).mtimeMs - fs.statSync(path.join(scriptsDir, a)).mtimeMs;
+        if (aTxt !== bTxt) return aTxt - bTxt;
+        return fs.statSync(b.full).mtimeMs - fs.statSync(a.full).mtimeMs;
       });
-      const raw = readIfExists(path.join(scriptsDir, files[0]));
-      const shots = parseScriptFile(raw);
-      byLang[lang] = Object.fromEntries(shots.map((s) => [s.shotId, s]));
+      rawByLang[lang] = items[0].content;
+      const mergedShots: Record<string, ScriptShot> = {};
+      for (const it of items) {
+        for (const s of parseScriptFile(it.content)) {
+          if (!mergedShots[s.shotId]) mergedShots[s.shotId] = s;
+        }
+      }
+      byLang[lang] = mergedShots;
     }
   }
+
+  const englishRaw = rawByLang.en || '';
+  const arabicRaw = rawByLang.ar || '';
 
   const enShots = parseScriptFile(englishRaw);
   const arShots = parseScriptFile(arabicRaw);
@@ -1412,6 +1420,8 @@ export function loadProjectOutputs(workdir: string, projectName: string): Projec
       arabicRaw,
       pairedShots,
       byLang,
+      rawByLang,
+      files: scriptFiles,
     },
     plates,
     keyframes,
