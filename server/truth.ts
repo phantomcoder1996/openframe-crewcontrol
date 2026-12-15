@@ -457,7 +457,7 @@ function overlayDbSignals(
     item.status = dbToTruthStatus(canonical?.approvalStatus || preview?.approvalStatus) || 'draft';
   };
 
-  const projectName = path.relative(workdir, projectDir);
+  const projectName = path.relative(workdir, projectDir) || path.basename(projectDir);
   const assetTakesByAsset = new Map<string, NonNullable<typeof res.asset_takes>>();
   for (const at of res.asset_takes || []) {
     const arr = assetTakesByAsset.get(at.asset_id) || [];
@@ -1018,7 +1018,7 @@ function syncTruthWithCreditsAndMirror(workdir: string, projectDir: string, trut
         .filter(([k]) => k.startsWith(pref))
         .reduce((a, [, b]) => a + b, 0);
     }
-    const relProject = path.relative(workdir, projectDir);
+    const relProject = path.relative(workdir, projectDir) || path.basename(projectDir);
     saveProjectCredits(workdir, relProject, { stages, generations, details });
   }
 }
